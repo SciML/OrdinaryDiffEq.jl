@@ -61,7 +61,7 @@ end
         @test_throws ArgumentError load_report(joinpath(dir, "missing.jls"))
         bad_ver_path = joinpath(dir, "bad_version.jls")
         open(bad_ver_path, "w") do io
-            DiffEqDevTools.serialize(io, (format_version = 999, fingerprint = report.fingerprint, report = loaded))
+            DiffEqDevTools.SciMLBenchmarkTools.serialize(io, (format_version = 999, fingerprint = report.fingerprint, report = loaded))
         end
         @test_throws ArgumentError load_report(bad_ver_path)
         bad_ver_loaded = @test_logs (:warn, r"format version") load_report(bad_ver_path; allow_stale = true)
@@ -421,7 +421,7 @@ end
 
     orig_wp = rep_stiff.endpoint.wps[1]
     load_wp = loaded_stiff.endpoint.wps[1]
-    @test DiffEqDevTools.get_val_from_wp(load_wp, :nsolve) == DiffEqDevTools.get_val_from_wp(orig_wp, :nsolve)
+    @test DiffEqDevTools.SciMLBenchmarkTools.get_val_from_wp(load_wp, :nsolve) == DiffEqDevTools.SciMLBenchmarkTools.get_val_from_wp(orig_wp, :nsolve)
     for k in propertynames(orig_wp.stats[1])
         v = getproperty(orig_wp.stats[1], k)
         (v === nothing || v isa Number || v isa Bool) || continue

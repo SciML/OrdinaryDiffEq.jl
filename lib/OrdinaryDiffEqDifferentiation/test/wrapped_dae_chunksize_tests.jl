@@ -15,29 +15,42 @@ function resid!(out, du, u, p, t)
     end
     return nothing
 end
-function heat_dae(n)
+function heat_dae(n, specialize)
     dx = 1 / (n - 1)
     u0 = [sin(π * (i - 1) * dx) for i in 1:n]
     du0 = [0.0; [(u0[i + 1] - 2u0[i] + u0[i - 1]) / dx^2 for i in 2:(n - 1)]; 0.0]
-    return DAEProblem{true, SciMLBase.AutoDespecialize}(
+    return DAEProblem{true, specialize}(
         resid!, du0, u0, (0.0, 0.1), (; α = 1.0);
         differential_vars = [false; trues(n - 2); false]
     )
 end
 
-@testset "wrapped DAEFunction is differentiated with chunk size 1" begin
-    for n in (8, 12)
-        prob = heat_dae(n)
-        cprob = DiffEqBase.get_concrete_problem(prob, true; alg = DFBDF())
-        @test cprob.f.f isa DiffEqBase.FunctionWrappersWrappers.FunctionWrappersWrapper
-        ad = prepare_ADType(AutoForwardDiff(), cprob, cprob.u0, cprob.p, true)
-        @test ad isa AutoForwardDiff{1}
+@testset "AD preparation for wrapped DAEFunction" begin
+    for specialize in (SciMLBase.AutoSpecialize, SciMLBase.AutoDespecialize), n in (8, 12)
+        prob = heat_dae(n, specialize)
+        for (requested, CS) in ((AutoForwardDiff(), 1), (AutoForwardDiff(chunksize = 3), 3))
+            alg = DFBDF(; autodiff = requested)
+            cprob = DiffEqBase.get_concrete_problem(prob, true; alg)
+            @test cprob.f.f isa DiffEqBase.FunctionWrappersWrappers.FunctionWrappersWrapper
+            @test prepare_ADType(requested, cprob, cprob.u0, cprob.p, true) isa AutoForwardDiff{CS}
+            sparse_ad = AutoSparse(requested)
+            prepared = prepare_ADType(sparse_ad, cprob, cprob.u0, cprob.p, true)
+            @test ADTypes.dense_ad(prepared) isa AutoForwardDiff{CS}
+        end
+
+        complex_ad = AutoFiniteDiff(fdtype = Val(:complex))
+        alg = DFBDF(; autodiff = complex_ad)
+        cprob = DiffEqBase.get_concrete_problem(prob, true; alg)
+        prepared = @test_logs (:warn, r"fdtype complex is not compatible") prepare_ADType(
+            complex_ad, cprob, cprob.u0, cprob.p, true
+        )
+        @test prepared.fdtype === Val(:forward)
     end
 end
 
 @testset "DFBDF integrator type is independent of the state length" begin
     integs = map((8, 12)) do n
-        init(heat_dae(n), DFBDF(); initializealg = BrownFullBasicInit())
+        init(heat_dae(n, SciMLBase.AutoDespecialize), DFBDF(); initializealg = BrownFullBasicInit())
     end
     @test typeof(integs[1]) === typeof(integs[2])
     @test typeof(integs[1].cache) === typeof(integs[2].cache)

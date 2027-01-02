@@ -12,7 +12,7 @@ import OrdinaryDiffEqCore: perform_step!, unwrap_alg,
     constvalue, error_constant,
     has_special_newton_error, resumes_dt_after_tstop,
     trivial_limiter!,
-    issplit, qmax_default, gamma_default,
+    issplit, qmax_default, qmax_first_step_default, gamma_default,
     qsteady_min_default, qsteady_max_default,
     get_current_alg_order, get_current_adaptive_order,
     stepsize_controller!,
@@ -99,7 +99,7 @@ end
 PrecompileTools.@compile_workload begin
     lorenz = OrdinaryDiffEqCore.lorenz
     lorenz_oop = OrdinaryDiffEqCore.lorenz_oop
-    solver_list = [FBDF(), NordsieckBDF()]
+    solver_list = [FBDF()]
     prob_list = []
 
     if Preferences.@load_preference("PrecompileDefaultSpecialize", true)
@@ -155,7 +155,6 @@ PrecompileTools.@compile_workload begin
             dae_f, [-0.5], [1.0], (0.0, 0.1), (rate = 0.5,)
         )
         solve(dae_prob, DFBDF())
-        solve(dae_prob, DNordsieckBDF())
     end
 
     if Preferences.@load_preference("PrecompileFunctionWrapperSpecialize", false)
