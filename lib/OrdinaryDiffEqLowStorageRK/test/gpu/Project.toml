@@ -12,7 +12,7 @@ path = "../../../.."
 path = "../.."
 
 [compat]
-CUDA = "6"
+CUDA = "6.5"
 OrdinaryDiffEq = "7"
 OrdinaryDiffEqLowStorageRK = "3"
 SciMLBase = "3"

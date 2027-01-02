@@ -14,7 +14,7 @@ path = "../../../.."
 path = "../.."
 
 [compat]
-CUDA = "6"
+CUDA = "6.5"
 OrdinaryDiffEq = "7"
 OrdinaryDiffEqLinear = "2"
 SciMLOperators = "1.4"

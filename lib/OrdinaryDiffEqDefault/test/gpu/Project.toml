@@ -16,7 +16,7 @@ OrdinaryDiffEqLowOrderRK = {path = "../../../OrdinaryDiffEqLowOrderRK"}
 
 [compat]
 ADTypes = "1.22.0"
-CUDA = "6"
+CUDA = "6.5"
 OrdinaryDiffEq = "7"
 OrdinaryDiffEqCore = "4.17.1"
 OrdinaryDiffEqDefault = "2"
