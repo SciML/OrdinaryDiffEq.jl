@@ -982,23 +982,23 @@ end
         end
     end
 
-    k2 = integrator.f(Y, p, t)
+    k2 = integrator.f(Y, p, t + dt)
 
     # add stages together (Ch 15.1 Eq.(1.3))
     u = uprev + 1 // 2 * (k1 + k2) * dt
 
     # add noise
     if W.dW isa Number
-        g2p = integrator.f.g(Yp, p, t)
-        g2m = integrator.f.g(Ym, p, t)
+        g2p = integrator.f.g(Yp, p, t + dt)
+        g2m = integrator.f.g(Ym, p, t + dt)
         u += 1 // 4 * (g2p + g2m + 2 * g1) * _dW + (g2p - g2m) * chi1 / integrator.sqdt #(1.1)
     else
         # define two-point distributed random variables
         _dZ = map(x -> calc_twopoint_random(integrator.sqdt, x), W.dZ)
         if is_diagonal_noise(integrator.sol.prob)
             for k in 1:m
-                tmpg1 = integrator.f.g(Yp[k], p, t)
-                tmpg2 = integrator.f.g(Ym[k], p, t)
+                tmpg1 = integrator.f.g(Yp[k], p, t + dt)
+                tmpg2 = integrator.f.g(Ym[k], p, t + dt)
                 @.. u += 1 // 4 * (tmpg1[k] + tmpg2[k] + 2 * g1[k]) * _dW[k]
                 @.. u += (tmpg1[k] - tmpg2[k]) * chi1[k] / integrator.sqdt
                 for l in 1:m
@@ -1021,8 +1021,8 @@ end
         else
             # non-diag noise
             for k in 1:m
-                tmpg1 = integrator.f.g(Yp[k], p, t)
-                tmpg2 = integrator.f.g(Ym[k], p, t)
+                tmpg1 = integrator.f.g(Yp[k], p, t + dt)
+                tmpg2 = integrator.f.g(Ym[k], p, t + dt)
 
                 u += 1 // 4 * (tmpg1[:, k] + tmpg2[:, k] + 2 * g1[:, k]) * _dW[k]
                 u += (tmpg1[:, k] - tmpg2[:, k]) * chi1[k] / integrator.sqdt
@@ -1096,22 +1096,22 @@ end
         end
     end
 
-    integrator.f(k2, Y, p, t)
+    integrator.f(k2, Y, p, t + dt)
 
     # add stages together (Ch 15.1 Eq.(1.3))
     @.. u = uprev + 1 // 2 * (k1 + k2) * dt
 
     # add noise
     if W.dW isa Number
-        integrator.f.g(tmpg1, Yp[1], p, t)
-        integrator.f.g(tmpg2, Ym[1], p, t)
+        integrator.f.g(tmpg1, Yp[1], p, t + dt)
+        integrator.f.g(tmpg2, Ym[1], p, t + dt)
         @.. u = u + 1 // 4 * (tmpg1 + tmpg2 + 2 * g1) * _dW + (tmpg1 - tmpg2) * chi1 / integrator.sqdt #(1.1)
     else
         if !is_diagonal_noise(integrator.sol.prob) || W.dW isa Number
             # non-diag noise
             for k in 1:m
-                integrator.f.g(tmpg1, Yp[k], p, t)
-                integrator.f.g(tmpg2, Ym[k], p, t)
+                integrator.f.g(tmpg1, Yp[k], p, t + dt)
+                integrator.f.g(tmpg2, Ym[k], p, t + dt)
                 tmpg1k = @view tmpg1[:, k]
                 tmpg2k = @view tmpg2[:, k]
                 g1k = @view g1[:, k]
@@ -1136,8 +1136,8 @@ end
             end
         else
             for k in 1:m
-                integrator.f.g(tmpg1, Yp[k], p, t)
-                integrator.f.g(tmpg2, Ym[k], p, t)
+                integrator.f.g(tmpg1, Yp[k], p, t + dt)
+                integrator.f.g(tmpg2, Ym[k], p, t + dt)
                 @.. u = u + 1 // 4 * (tmpg1[k] + tmpg2[k] + 2 * g1[k]) * _dW[k]
                 @.. u = u + (tmpg1[k] - tmpg2[k]) * chi1[k] / integrator.sqdt
                 for l in 1:m
@@ -1184,7 +1184,7 @@ end
     end
     Y = uprev + k1 * dt + tmp1
 
-    k2 = integrator.f(Y, p, t)
+    k2 = integrator.f(Y, p, t + dt)
 
     # add stages together (Ch 15.1 Eq.(1.4))
     u = uprev + 1 // 2 * (k1 + k2) * dt + tmp1
@@ -1224,7 +1224,7 @@ end
         @.. Y = uprev + k1 * dt + tmp1
     end
 
-    integrator.f(k2, Y, p, t)
+    integrator.f(k2, Y, p, t + dt)
 
     # add stages together (Ch 15.1 Eq.(1.4))
     @.. u = uprev + 1 // 2 * (k1 + k2) * dt + tmp1
@@ -1288,7 +1288,7 @@ end
 
     if W.dW isa Number
         Y200 += a0j21 * Y1jajb
-        Y2jajb = integrator.f.g(uprev + aj021 * Y100 + ajj21 * Y1jajb[1], p, t) * _dW
+        Y2jajb = integrator.f.g(uprev + aj021 * Y100 + ajj21 * Y1jajb[1], p, t + aj021 * dt) * _dW
     else
         if !is_diagonal_noise(integrator.sol.prob)
             for ja in 1:m
@@ -1303,7 +1303,8 @@ end
                     else
                         tmpu = uprev + aj021 * Y100 + ajj21 * Y1jajb[ja, ja]
                     end
-                    gtmp = integrator.f.g(tmpu, p, t)
+                    stage_coeff = jb == ja ? aj021 : zero(aj021)
+                    gtmp = integrator.f.g(tmpu, p, t + stage_coeff * dt)
                     tmpjb = @view gtmp[:, jb]
                     ihat2 = Ihat2(cache, _dW, _dZ, integrator.sqdt, ja, jb)
                     @.. Y2jajb[ja, jb] = ihat2 * tmpjb
@@ -1322,7 +1323,8 @@ end
                     else
                         tmpu = uprev + aj021 * Y100 + ajj21 * Y1jajb[ja, ja]
                     end
-                    gtmp = integrator.f.g(tmpu, p, t)
+                    stage_coeff = jb == ja ? aj021 : zero(aj021)
+                    gtmp = integrator.f.g(tmpu, p, t + stage_coeff * dt)
                     tmpu = zero(integrator.u)
                     tmpu[jb] = gtmp[jb]
                     ihat2 = Ihat2(cache, _dW, _dZ, integrator.sqdt, ja, jb)
@@ -1331,7 +1333,7 @@ end
             end
         end
     end
-    ktmp = integrator.f(Y200, p, t)
+    ktmp = integrator.f(Y200, p, t + a0021 * dt)
     Y200 = ktmp * dt
 
     # stage 3
@@ -1391,7 +1393,7 @@ end
             end
         end
     end
-    ktmp = integrator.f(Y300, p, t)
+    ktmp = integrator.f(Y300, p, t + a0032 * dt)
     Y300 = ktmp * dt
 
     # stage 4
@@ -1399,7 +1401,7 @@ end
     if W.dW isa Number
         Y400 += a0j41 * Y1jajb
         Y4jajb = integrator.f.g(
-            uprev + ajj41 * Y1jajb[1] + ajj42 * Y2jajb[1] + ajj43 * Y3jajb[1] + aj041 * Y100, p, t
+            uprev + ajj41 * Y1jajb[1] + ajj42 * Y2jajb[1] + ajj43 * Y3jajb[1] + aj041 * Y100, p, t + aj041 * dt
         ) * _dW
     else
         if !is_diagonal_noise(integrator.sol.prob)
@@ -1412,7 +1414,7 @@ end
                         tmpu += ajl41 * Y1jajb[l, l] + ajl42 * Y2jajb[l, l]
                     end
                 end
-                gtmp = integrator.f.g(tmpu, p, t)
+                gtmp = integrator.f.g(tmpu, p, t + aj041 * dt)
                 tmpjb = @view gtmp[:, ja]
                 ihat2 = Ihat2(cache, _dW, _dZ, integrator.sqdt, ja, ja)
                 @.. Y4jajb[ja, ja] = ihat2 * tmpjb
@@ -1428,7 +1430,7 @@ end
                         tmpu += ajl41 * Y1jajb[l, l] + ajl42 * Y2jajb[l, l]
                     end
                 end
-                gtmp = integrator.f.g(tmpu, p, t)
+                gtmp = integrator.f.g(tmpu, p, t + aj041 * dt)
                 tmpu = zero(integrator.u)
                 tmpu[ja] = gtmp[ja]
                 ihat2 = Ihat2(cache, _dW, _dZ, integrator.sqdt, ja, ja)
@@ -1437,7 +1439,7 @@ end
         end
     end
 
-    ktmp = integrator.f(Y400, p, t)
+    ktmp = integrator.f(Y400, p, t + a0043 * dt)
     Y400 = ktmp * dt
 
     # add stages together
@@ -1545,7 +1547,8 @@ end
                 else
                     @.. tmpu = uprev + aj021 * Y100 + ajj21 * Y1jajb[ja, ja]
                 end
-                integrator.f.g(gtmp, tmpu, p, t)
+                stage_coeff = jb == ja ? aj021 : zero(aj021)
+                integrator.f.g(gtmp, tmpu, p, t + stage_coeff * dt)
                 tmpjb = @view gtmp[:, jb]
                 ihat2 = Ihat2(cache, _dW, _dZ, integrator.sqdt, ja, jb)
                 @.. Y2jajb[ja, jb] = ihat2 * tmpjb
@@ -1564,7 +1567,8 @@ end
                 else
                     @.. tmpu = uprev + aj021 * Y100 + ajj21 * Y1jajb[ja, ja]
                 end
-                integrator.f.g(gtmp, tmpu, p, t)
+                stage_coeff = jb == ja ? aj021 : zero(aj021)
+                integrator.f.g(gtmp, tmpu, p, t + stage_coeff * dt)
                 fill!(tmpu, zero(eltype(integrator.u)))
                 tmpu[jb] = gtmp[jb]
                 ihat2 = Ihat2(cache, _dW, _dZ, integrator.sqdt, ja, jb)
@@ -1572,7 +1576,7 @@ end
             end
         end
     end
-    integrator.f(ktmp, Y200, p, t)
+    integrator.f(ktmp, Y200, p, t + a0021 * dt)
     @.. Y200 = ktmp * dt
 
     # stage 3
@@ -1629,7 +1633,7 @@ end
         end
     end
 
-    integrator.f(ktmp, Y300, p, t)
+    integrator.f(ktmp, Y300, p, t + a0032 * dt)
     @.. Y300 = ktmp * dt
 
     # stage 4
@@ -1646,7 +1650,7 @@ end
                     @.. tmpu = tmpu + ajl41 * Y1jajb[l, l] + ajl42 * Y2jajb[l, l]
                 end
             end
-            integrator.f.g(gtmp, tmpu, p, t)
+            integrator.f.g(gtmp, tmpu, p, t + aj041 * dt)
             tmpjb = @view gtmp[:, ja]
             ihat2 = Ihat2(cache, _dW, _dZ, integrator.sqdt, ja, ja)
             @.. Y4jajb[ja, ja] = ihat2 * tmpjb
@@ -1662,7 +1666,7 @@ end
                     @.. tmpu = tmpu + ajl41 * Y1jajb[l, l] + ajl42 * Y2jajb[l, l]
                 end
             end
-            integrator.f.g(gtmp, tmpu, p, t)
+            integrator.f.g(gtmp, tmpu, p, t + aj041 * dt)
             fill!(tmpu, zero(eltype(integrator.u)))
             tmpu[ja] = gtmp[ja]
             ihat2 = Ihat2(cache, _dW, _dZ, integrator.sqdt, ja, ja)
@@ -1670,7 +1674,7 @@ end
         end
     end
 
-    integrator.f(ktmp, Y400, p, t)
+    integrator.f(ktmp, Y400, p, t + a0043 * dt)
     @.. Y400 = ktmp * dt
 
     # add stages together
@@ -1754,14 +1758,14 @@ end
 
     if W.dW isa Number
         Y20 += a0j21 * Y1j
-        Y2j = integrator.f.g(uprev + aj021 * Y10 + ajj21 * Y1j, p, t) * _dW
+        Y2j = integrator.f.g(uprev + aj021 * Y10 + ajj21 * Y1j, p, t + aj021 * dt) * _dW
     else
         if !is_diagonal_noise(integrator.sol.prob)
             Y2j = similar(integrator.sol.prob.noise_rate_prototype)
             for j in 1:m
                 Y20 += a0j21 * Y1j[:, j]
                 tmpu = uprev + aj021 * Y10 + ajj21 * Y1j[:, j]
-                Y2j[:, j] = integrator.f.g(tmpu, p, t)[:, j] * _dW[j]
+                Y2j[:, j] = integrator.f.g(tmpu, p, t + aj021 * dt)[:, j] * _dW[j]
             end
         else
             Y20 += a0j21 * Y1j
@@ -1769,11 +1773,11 @@ end
             for j in 1:m
                 tmpu = uprev + aj021 * Y10
                 tmpu[j] += ajj21 * Y1j[j]
-                Y2j[j] = integrator.f.g(tmpu, p, t)[j] * _dW[j]
+                Y2j[j] = integrator.f.g(tmpu, p, t + aj021 * dt)[j] * _dW[j]
             end
         end
     end
-    ktmp = integrator.f(Y20, p, t)
+    ktmp = integrator.f(Y20, p, t + a0021 * dt)
     Y20 = ktmp * dt
 
     # stage 3
@@ -1805,14 +1809,14 @@ end
             end
         end
     end
-    ktmp = integrator.f(Y30, p, t)
+    ktmp = integrator.f(Y30, p, t + a0032 * dt)
     Y30 = ktmp * dt
 
     # stage 4
     Y40 = uprev + a0043 * Y30
     if W.dW isa Number
         Y40 += a0j41 * Y1j
-        Y4j = integrator.f.g(uprev + ajj41 * Y1j + ajj42 * Y2j + ajj43 * Y3j + aj041 * Y10, p, t) * _dW
+        Y4j = integrator.f.g(uprev + ajj41 * Y1j + ajj42 * Y2j + ajj43 * Y3j + aj041 * Y10, p, t + aj041 * dt) * _dW
     else
         if !is_diagonal_noise(integrator.sol.prob)
             Y4j = similar(integrator.sol.prob.noise_rate_prototype)
@@ -1825,7 +1829,7 @@ end
                         tmpu += (ajl41 * Y1j[:, l] + ajl42 * Y2j[:, l])
                     end
                 end
-                Y4j[:, j] = integrator.f.g(tmpu, p, t)[:, j] * _dW[j]
+                Y4j[:, j] = integrator.f.g(tmpu, p, t + aj041 * dt)[:, j] * _dW[j]
             end
         else
             Y40 += a0j41 * Y1j
@@ -1835,11 +1839,11 @@ end
                 tmpu = copy(tmpu2)
                 tmpu[j] += ajj41 * Y1j[j] + ajj42 * Y2j[j] + ajj43 * Y3j[j] -
                     (ajl41 * Y1j[j] + ajl42 * Y2j[j])
-                Y4j[j] = integrator.f.g(tmpu, p, t)[j] * _dW[j]
+                Y4j[j] = integrator.f.g(tmpu, p, t + aj041 * dt)[j] * _dW[j]
             end
         end
     end
-    ktmp = integrator.f(Y40, p, t)
+    ktmp = integrator.f(Y40, p, t + a0043 * dt)
     Y40 = ktmp * dt
 
     # add stages together
@@ -1907,7 +1911,7 @@ end
             Y2jj = @view Y2j[:, j]
             @.. Y20 = Y20 + a0j21 * Y1jj
             @.. tmpu = uprev + aj021 * Y10 + ajj21 * Y1jj
-            integrator.f.g(gtmp, tmpu, p, t)
+            integrator.f.g(gtmp, tmpu, p, t + aj021 * dt)
             gtmpj = @view gtmp[:, j]
             @.. Y2jj = gtmpj * _dW[j]
         end
@@ -1919,11 +1923,11 @@ end
             fill!(tmpu2, zero(eltype(integrator.u)))
             tmpu2[j] = ajj21 * Y1j[j]
             @.. tmpu2 = tmpu + tmpu2
-            integrator.f.g(gtmp, tmpu2, p, t)
+            integrator.f.g(gtmp, tmpu2, p, t + aj021 * dt)
             Y2j[j] = gtmp[j] * _dW[j]
         end
     end
-    integrator.f(ktmp, Y20, p, t)
+    integrator.f(ktmp, Y20, p, t + a0021 * dt)
     @.. Y20 = ktmp * dt
 
     # stage 3
@@ -1959,7 +1963,7 @@ end
             Y3j[j] = gtmp[j] * _dW[j]
         end
     end
-    integrator.f(ktmp, Y30, p, t)
+    integrator.f(ktmp, Y30, p, t + a0032 * dt)
     @.. Y30 = ktmp * dt
 
     # stage 4
@@ -1981,7 +1985,7 @@ end
                     @.. tmpu = tmpu + (ajl41 * Y1jl + ajl42 * Y2jl)
                 end
             end
-            integrator.f.g(gtmp, tmpu, p, t)
+            integrator.f.g(gtmp, tmpu, p, t + aj041 * dt)
             gtmpj = @view gtmp[:, j]
             @.. Y4jj = gtmpj * _dW[j]
         end
@@ -1993,11 +1997,11 @@ end
             @.. tmpu = tmpu2
             tmpu[j] += ajj41 * Y1j[j] + ajj42 * Y2j[j] + ajj43 * Y3j[j] -
                 (ajl41 * Y1j[j] + ajl42 * Y2j[j])
-            integrator.f.g(gtmp, tmpu, p, t)
+            integrator.f.g(gtmp, tmpu, p, t + aj041 * dt)
             Y4j[j] = gtmp[j] * _dW[j]
         end
     end
-    integrator.f(ktmp, Y40, p, t)
+    integrator.f(ktmp, Y40, p, t + a0043 * dt)
     @.. Y40 = ktmp * dt
 
     # add stages together
@@ -2058,14 +2062,14 @@ end
 
     if W.dW isa Number
         Y20 += a0j21 * Y1j
-        Y2j = integrator.f.g(uprev + aj021 * Y10 + ajj21 * Y1j, p, t) * _dW
+        Y2j = integrator.f.g(uprev + aj021 * Y10 + ajj21 * Y1j, p, t + aj021 * dt) * _dW
     else
         if !is_diagonal_noise(integrator.sol.prob)
             Y2j = similar(integrator.sol.prob.noise_rate_prototype)
             for j in 1:m
                 Y20 += a0j21 * Y1j[:, j]
                 tmpu = uprev + aj021 * Y10 + ajj21 * Y1j[:, j]
-                Y2j[:, j] = integrator.f.g(tmpu, p, t)[:, j] * _dW[j]
+                Y2j[:, j] = integrator.f.g(tmpu, p, t + aj021 * dt)[:, j] * _dW[j]
             end
         else
             Y20 += a0j21 * Y1j
@@ -2073,11 +2077,11 @@ end
             for j in 1:m
                 tmpu = uprev + aj021 * Y10
                 tmpu[j] += ajj21 * Y1j[j]
-                Y2j[j] = integrator.f.g(tmpu, p, t)[j] * _dW[j]
+                Y2j[j] = integrator.f.g(tmpu, p, t + aj021 * dt)[j] * _dW[j]
             end
         end
     end
-    ktmp = integrator.f(Y20, p, t)
+    ktmp = integrator.f(Y20, p, t + a0021 * dt)
     Y20 = ktmp * dt
 
     # stage 3
@@ -2109,14 +2113,14 @@ end
             end
         end
     end
-    ktmp = integrator.f(Y30, p, t)
+    ktmp = integrator.f(Y30, p, t + a0032 * dt)
     Y30 = ktmp * dt
 
     # stage 4
     Y40 = uprev + a0043 * Y30
     if W.dW isa Number
         Y40 += a0j41 * Y1j
-        Y4j = integrator.f.g(uprev + ajj41 * Y1j + ajj42 * Y2j + ajj43 * Y3j + aj041 * Y10, p, t) * _dW
+        Y4j = integrator.f.g(uprev + ajj41 * Y1j + ajj42 * Y2j + ajj43 * Y3j + aj041 * Y10, p, t + aj041 * dt) * _dW
     else
         if !is_diagonal_noise(integrator.sol.prob)
             Y4j = similar(integrator.sol.prob.noise_rate_prototype)
@@ -2129,7 +2133,7 @@ end
                         tmpu += (ajl41 * Y1j[:, l] + ajl42 * Y2j[:, l])
                     end
                 end
-                Y4j[:, j] = integrator.f.g(tmpu, p, t)[:, j] * _dW[j]
+                Y4j[:, j] = integrator.f.g(tmpu, p, t + aj041 * dt)[:, j] * _dW[j]
             end
         else
             Y40 += a0j41 * Y1j
@@ -2139,11 +2143,11 @@ end
                 tmpu = copy(tmpu2)
                 tmpu[j] += ajj41 * Y1j[j] + ajj42 * Y2j[j] + ajj43 * Y3j[j] -
                     (ajl41 * Y1j[j] + ajl42 * Y2j[j])
-                Y4j[j] = integrator.f.g(tmpu, p, t)[j] * _dW[j]
+                Y4j[j] = integrator.f.g(tmpu, p, t + aj041 * dt)[j] * _dW[j]
             end
         end
     end
-    ktmp = integrator.f(Y40, p, t)
+    ktmp = integrator.f(Y40, p, t + a0043 * dt)
     Y40 = ktmp * dt
 
     # add stages together
@@ -2240,7 +2244,7 @@ end
             Y2jj = @view Y2j[:, j]
             @.. Y20 = Y20 + a0j21 * Y1jj
             @.. tmpu = uprev + aj021 * Y10 + ajj21 * Y1jj
-            integrator.f.g(gtmp, tmpu, p, t)
+            integrator.f.g(gtmp, tmpu, p, t + aj021 * dt)
             gtmpj = @view gtmp[:, j]
             @.. Y2jj = gtmpj * _dW[j]
         end
@@ -2252,11 +2256,11 @@ end
             fill!(tmpu2, zero(eltype(integrator.u)))
             tmpu2[j] = ajj21 * Y1j[j]
             @.. tmpu2 = tmpu + tmpu2
-            integrator.f.g(gtmp, tmpu2, p, t)
+            integrator.f.g(gtmp, tmpu2, p, t + aj021 * dt)
             Y2j[j] = gtmp[j] * _dW[j]
         end
     end
-    integrator.f(ktmp, Y20, p, t)
+    integrator.f(ktmp, Y20, p, t + a0021 * dt)
     @.. Y20 = ktmp * dt
 
     # stage 3
@@ -2292,7 +2296,7 @@ end
             Y3j[j] = gtmp[j] * _dW[j]
         end
     end
-    integrator.f(ktmp, Y30, p, t)
+    integrator.f(ktmp, Y30, p, t + a0032 * dt)
     @.. Y30 = ktmp * dt
 
     # stage 4
@@ -2314,7 +2318,7 @@ end
                     @.. tmpu = tmpu + (ajl41 * Y1jl + ajl42 * Y2jl)
                 end
             end
-            integrator.f.g(gtmp, tmpu, p, t)
+            integrator.f.g(gtmp, tmpu, p, t + aj041 * dt)
             gtmpj = @view gtmp[:, j]
             @.. Y4jj = gtmpj * _dW[j]
         end
@@ -2326,11 +2330,11 @@ end
             @.. tmpu = tmpu2
             tmpu[j] += ajj41 * Y1j[j] + ajj42 * Y2j[j] + ajj43 * Y3j[j] -
                 (ajl41 * Y1j[j] + ajl42 * Y2j[j])
-            integrator.f.g(gtmp, tmpu, p, t)
+            integrator.f.g(gtmp, tmpu, p, t + aj041 * dt)
             Y4j[j] = gtmp[j] * _dW[j]
         end
     end
-    integrator.f(ktmp, Y40, p, t)
+    integrator.f(ktmp, Y40, p, t + a0043 * dt)
     @.. Y40 = ktmp * dt
 
     # add stages together
@@ -2498,7 +2502,7 @@ end
     end
 
     # H_3^(0) (stage 3)
-    k2 = integrator.f(H02, p, t)
+    k2 = integrator.f(H02, p, t + a021 * dt)
     H03 = uprev + a032 * k2 * dt + a031 * k1 * dt
 
     if !is_diagonal_noise(integrator.sol.prob) || W.dW isa Number
@@ -2507,7 +2511,7 @@ end
         H03 += b031 * g1 .* _dW
     end
 
-    k3 = integrator.f(H03, p, t)
+    k3 = integrator.f(H03, p, t + (a031 + a032) * dt)
 
     # H_1^(k), (stage 1)
     # H11 = uprev
@@ -2546,15 +2550,15 @@ end
     end
 
     if W.dW isa Number
-        g2 = integrator.f.g(H12, p, t)
-        g3 = integrator.f.g(H13, p, t)
+        g2 = integrator.f.g(H12, p, t + a121 * dt)
+        g3 = integrator.f.g(H13, p, t + a131 * dt)
     else
         if is_diagonal_noise(integrator.sol.prob)
-            g2 = [integrator.f.g(H12[k], p, t)[k] for k in 1:m]
-            g3 = [integrator.f.g(H13[k], p, t)[k] for k in 1:m]
+            g2 = [integrator.f.g(H12[k], p, t + a121 * dt)[k] for k in 1:m]
+            g3 = [integrator.f.g(H13[k], p, t + a131 * dt)[k] for k in 1:m]
         else
-            g2 = hcat([integrator.f.g(H12[k], p, t)[:, k] for k in 1:m] ...)
-            g3 = hcat([integrator.f.g(H13[k], p, t)[:, k] for k in 1:m] ...)
+            g2 = hcat([integrator.f.g(H12[k], p, t + a121 * dt)[:, k] for k in 1:m] ...)
+            g3 = hcat([integrator.f.g(H13[k], p, t + a131 * dt)[:, k] for k in 1:m] ...)
         end
     end
 
@@ -2646,22 +2650,22 @@ end
         @.. H02 = uprev + dt * a021 * k1 + b021 * tmp1
     end
 
-    integrator.f(k2, H02, p, t)
+    integrator.f(k2, H02, p, t + a021 * dt)
     if is_diagonal_noise(integrator.sol.prob)
         @.. H03 = uprev + a032 * k2 * dt + a031 * k1 * dt + b031 * g1 * _dW
     else
         @.. H03 = uprev + a032 * k2 * dt + a031 * k1 * dt + b031 * tmp1
     end
 
-    integrator.f(k3, H03, p, t)
+    integrator.f(k3, H03, p, t + (a031 + a032) * dt)
 
     # H_i^(k), stages
     # H11 = uprev
     if W.dW isa Number
         @.. H12[1] = uprev + a121 * k1 * dt + b121 * g1 * xi
         @.. H13[1] = uprev + a131 * k1 * dt + b131 * g1 * xi
-        integrator.f.g(g2, H12[1], p, t)
-        integrator.f.g(g3, H13[1], p, t)
+        integrator.f.g(g2, H12[1], p, t + a121 * dt)
+        integrator.f.g(g3, H13[1], p, t + a131 * dt)
     else
         for k in 1:m
             if is_diagonal_noise(integrator.sol.prob)
@@ -2677,9 +2681,9 @@ end
                         @.. H12[k] = H12[k] + b221 * tmpg * WikJ
                     end
                 end
-                integrator.f.g(tmpg, H12[k], p, t)
+                integrator.f.g(tmpg, H12[k], p, t + a121 * dt)
                 g2[k] = tmpg[k]
-                integrator.f.g(tmpg, H13[k], p, t)
+                integrator.f.g(tmpg, H13[k], p, t + a131 * dt)
                 g3[k] = tmpg[k]
             else
                 g1k = @view g1[:, k]
@@ -2692,11 +2696,11 @@ end
                         @.. H12[k] = H12[k] + b221 * g1l * WikJ
                     end
                 end
-                integrator.f.g(tmpg, H12[k], p, t)
+                integrator.f.g(tmpg, H12[k], p, t + a121 * dt)
                 tmpgk = @view tmpg[:, k]
                 g2k = @view g2[:, k]
                 copyto!(g2k, tmpgk)
-                integrator.f.g(tmpg, H13[k], p, t)
+                integrator.f.g(tmpg, H13[k], p, t + a131 * dt)
                 tmpgk = @view tmpg[:, k]
                 g3k = @view g3[:, k]
                 copyto!(g3k, tmpgk)

@@ -158,6 +158,12 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "WeakOOPRegression"
     end
 end
 
+if TEST_GROUP == "ALL" || TEST_GROUP == "WeakOOPRegression"
+    @time @safetestset "Time-dependent weak solver regression" begin
+        include("weak_convergence/time_dependent_regression.jl")
+    end
+end
+
 if TEST_GROUP == "ALL" || TEST_GROUP == "WeakAdaptiveCPU"
     @time @safetestset "CPU Weak adaptive" begin
         include("adaptive/sde_weak_adaptive.jl")
