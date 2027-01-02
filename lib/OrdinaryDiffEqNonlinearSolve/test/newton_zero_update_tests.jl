@@ -32,7 +32,6 @@ end
     @test sol.stats.nreject > 0
 end
 
-
 function scaled_linear_mass!(du, u, p, t)
     c = p
     du[1] = 2c * u[1] + c
@@ -42,7 +41,8 @@ end
 @testset "mass-matrix rescaling does not hide an unsolved zero update" begin
     # Multiplying a mass-matrix ODE by c multiplies both W and the stage residual
     # by c. At dt = 1/2 this linear stage has W = 2c - c/dt = 0, so the zero
-    # least-squares correction is invalid at every nonzero c, whether W is concrete or matrix-free.
+    # least-squares correction is invalid at every nonzero c, whether W is
+    # concrete or matrix-free.
     for c in (1.0e-12, 1.0, 1.0e12),
             alg in (ImplicitEuler(), ImplicitEuler(linsolve = KrylovJL_GMRES()))
         f = ODEFunction(scaled_linear_mass!; mass_matrix = fill(c, 1, 1))
