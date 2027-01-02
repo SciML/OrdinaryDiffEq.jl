@@ -2811,7 +2811,8 @@ function _gausslegendre_bulk_residual_roundoff(
         input = let bounds = bounds
             sum(j -> abs(A[i, j]) .* bounds[j], eachindex(ks))
         end
-        all(_within_roundoff_bound.(ri, zi, drift, factor, dt_abs .* input)) || return false
+        all(within .| _within_roundoff_bound.(ri, zi, drift, factor, dt_abs .* input)) ||
+            return false
     end
     return true
 end
