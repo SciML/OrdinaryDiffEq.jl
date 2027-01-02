@@ -138,3 +138,44 @@ gravity_units(v, u, p, t) = [-9.81, 0.0]u"m/s^2"
     @test sol_g.u[end].x[1] ≈ initial_velocities .+ g .* T
     @test sol_g.u[end].x[2] ≈ initial_positions .+ initial_velocities .* T .+ g .* T .^ 2 ./ 2
 end
+
+@testset "SymplecticRK callback state modification refreshes FSAL (#5249)" begin
+    ho_iip!(dv, v, u, p, t) = (dv .= -u; nothing)
+    ho_oop(v, u, p, t) = -u
+
+    for iip in IIPS
+        prob_cb = SecondOrderODEProblem{iip}(
+            iip ? ho_iip! : ho_oop,
+            iip ? [0.0] : 0.0,
+            iip ? [0.0] : 0.0,
+            (0.0, 0.2)
+        )
+        prob_ref = SecondOrderODEProblem{iip}(
+            iip ? ho_iip! : ho_oop,
+            iip ? [1.0] : 1.0,
+            iip ? [1.0] : 1.0,
+            (0.1, 0.2)
+        )
+        cb = DiscreteCallback(
+            (u, t, integ) -> t == 0.1,
+            integ -> begin
+                if iip
+                    integ.u.x[1][1] = 1.0
+                    integ.u.x[2][1] = 1.0
+                else
+                    integ.u = typeof(integ.u)((1.0, 1.0))
+                end
+                u_modified!(integ, true)
+            end
+        )
+
+        for alg in (
+                SymplecticEuler(), VelocityVerlet(), VerletLeapfrog(),
+                LeapfrogDriftKickDrift(), McAte2(), Ruth3(), McAte4(), Yoshida6(),
+            )
+            sol_cb = solve(prob_cb, alg; dt = 0.1, callback = cb, tstops = [0.1])
+            sol_ref = solve(prob_ref, alg; dt = 0.1)
+            @test sol_cb.u[end] ≈ sol_ref.u[end] rtol = 1.0e-14
+        end
+    end
+end
