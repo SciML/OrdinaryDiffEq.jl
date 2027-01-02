@@ -617,7 +617,7 @@ function do_newJW(integrator, alg, nlsolver, repeat_step)::NTuple{2, Bool}
             smallstepchange = abs(iγdt / W_iγdt - 1) <=
                 get_new_W_γdt_cutoff(nlsolver)
         end
-        jbad = nlsolver.status === TryAgain && smallstepchange
+        jbad = nlsolver.status === TryAgain
     end
     wbad = (!smallstepchange) || (isfs && errorfail) || nlsolver.status === Divergence
     if isdae
