@@ -1,3 +1,19 @@
+# Index of the zero pivot of a singular `W`, or 0 if it is unknown
+_singular_index(W::LU) = something(findfirst(iszero, diag(W.U)), 0)
+_singular_index(W) = 0
+
+# `W` in a form that can be reused for the solves of all stages. `\` solves with a diagonal or
+# triangular matrix of any type by substitution, so an LU factorization would only add a cubic
+# cost. For sparse matrices `\` chooses the algorithm based on the structure and element type,
+# whereas the sparse LU factorization does not support all element types (e.g. `BigFloat`).
+function _addsteps_W(W_prototype, W)
+    (istriu(W) || istril(W) || ArrayInterface.has_sparsestruct(W)) && return W
+    W_factorized = factorize_W(W_prototype, W)
+    # `default_factorize` does not throw, and there is no step to reject here
+    issuccess_W(W_factorized) || throw(SingularException(_singular_index(W_factorized)))
+    return W_factorized
+end
+
 function _ode_addsteps!(
         k, t, uprev, u, dt, f, p,
         cache::Union{
@@ -33,6 +49,7 @@ function _ode_addsteps!(
             else
                 W = @.. neginvdtγ * mass_matrix .+ J
             end
+            W = _addsteps_W(cache.W, W)
         end
         f₀ = f(uprev, p, t)
         k₁ = _restructure_state(uprev, W \ _vec((f₀ + dtγ * dT))) * neginvdtγ
@@ -78,16 +95,16 @@ function _ode_addsteps!(
         uf.t = t
         if uprev isa AbstractArray
             J = DI.jacobian(uf, autodiff_alg, uprev)
-            W = mass_matrix / dtgamma - J
+            W = _addsteps_W(cache.W, J - mass_matrix * inv(dtgamma))
         else
             J = DI.derivative(uf, autodiff_alg, uprev)
-            W = 1 / dtgamma - J
+            W = J - inv(dtgamma)
         end
 
         num_stages = size(A, 1)
         du = f(uprev, p, t)
         linsolve_tmp = @.. du + (dt * d[1]) * dT
-        k1 = _restructure_state(uprev, W \ _vec(linsolve_tmp))
+        k1 = _restructure_state(uprev, W \ -_vec(linsolve_tmp))
         # constant number for type stability make sure this is greater than num_stages
         ks = ntuple(Returns(k1), Val(20))
         # Last stage affect's ks for Rodas5,5P,6P
@@ -112,7 +129,7 @@ function _ode_addsteps!(
                 linsolve_tmp = mass_matrix * linsolve_tmp
             end
             linsolve_tmp = @.. du + (dt * d[stage]) * dT + linsolve_tmp
-            ks = Base.setindex(ks, _restructure_state(uprev, W \ _vec(linsolve_tmp)), stage)
+            ks = Base.setindex(ks, _restructure_state(uprev, W \ -_vec(linsolve_tmp)), stage)
         end
 
         if size(H, 1) > 0
