@@ -28,6 +28,20 @@ Base.@kwdef struct SSPRK22{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqA
 end
 
 @doc explicit_rk_docstring(
+    "A second-order, three-stage explicit strong stability preserving (SSP) method.
+The SSP coefficient is 2. Fixed timestep only.",
+    "SSPRK32",
+    references = "Gottlieb, Ketcheson, and Shu. High Order Strong Stability Preserving Time
+    Discretizations. Journal of Scientific Computing 38 (2009), 251-289.
+    https://doi.org/10.1007/s10915-008-9239-z (Eq. 3.4, m = 3)."
+)
+Base.@kwdef struct SSPRK32{StageLimiter, StepLimiter, Thread} <: OrdinaryDiffEqAlgorithm
+    stage_limiter!::StageLimiter = trivial_limiter!
+    step_limiter!::StepLimiter = trivial_limiter!
+    thread::Thread = Serial()
+end
+
+@doc explicit_rk_docstring(
     "A third-order, five-stage explicit strong stability preserving (SSP) method.
 Fixed timestep only.",
     "SSPRK53",
@@ -354,7 +368,7 @@ end
 
 OrdinaryDiffEqCore.has_stage_limiter(
     ::Union{
-        KYK2014DGSSPRK_3S2, KYKSSPRK42, SSPRK104, SSPRK22, SSPRK33, SSPRK43, SSPRK432,
+        KYK2014DGSSPRK_3S2, KYKSSPRK42, SSPRK104, SSPRK22, SSPRK32, SSPRK33, SSPRK43, SSPRK432,
         SSPRK53, SSPRK53_2N1, SSPRK53_2N2, SSPRK53_H, SSPRK54, SSPRK63, SSPRK73, SSPRK83,
         SSPRK932, SSPRKMSVS32, SSPRKMSVS43, pRRK22, pRRK33, pRRK54,
     },

@@ -21,6 +21,7 @@ end
         Θ, dt, y₀, y₁, k,
         cache::Union{
             SSPRK22ConstantCache, SSPRK22Cache,
+            SSPRK32ConstantCache, SSPRK32Cache,
             SSPRK33ConstantCache, SSPRK33Cache,
             SSPRK43ConstantCache, SSPRK43Cache,
             SSPRK432ConstantCache, SSPRK432Cache,
@@ -35,6 +36,7 @@ end
         Θ, dt, y₀, y₁, k,
         cache::Union{
             SSPRK22ConstantCache, SSPRK22Cache,
+            SSPRK32ConstantCache, SSPRK32Cache,
             SSPRK33ConstantCache, SSPRK33Cache,
             SSPRK43ConstantCache, SSPRK43Cache,
             SSPRK432ConstantCache, SSPRK432Cache,
@@ -49,6 +51,7 @@ end
         out, Θ, dt, y₀, y₁, k,
         cache::Union{
             SSPRK22ConstantCache, SSPRK22Cache,
+            SSPRK32ConstantCache, SSPRK32Cache,
             SSPRK33ConstantCache, SSPRK33Cache,
             SSPRK43ConstantCache, SSPRK43Cache,
             SSPRK432ConstantCache, SSPRK432Cache,
@@ -64,6 +67,7 @@ end
         out, Θ, dt, y₀, y₁, k,
         cache::Union{
             SSPRK22ConstantCache, SSPRK22Cache,
+            SSPRK32ConstantCache, SSPRK32Cache,
             SSPRK33ConstantCache, SSPRK33Cache,
             SSPRK43ConstantCache, SSPRK43Cache,
             SSPRK432ConstantCache, SSPRK432Cache,
@@ -79,6 +83,7 @@ end
         Θ, dt, y₀, y₁, k,
         cache::Union{
             SSPRK22ConstantCache, SSPRK22Cache,
+            SSPRK32ConstantCache, SSPRK32Cache,
             SSPRK33ConstantCache, SSPRK33Cache,
             SSPRK43ConstantCache, SSPRK43Cache,
             SSPRK432ConstantCache, SSPRK432Cache,
@@ -93,6 +98,7 @@ end
         Θ, dt, y₀, y₁, k,
         cache::Union{
             SSPRK22ConstantCache, SSPRK22Cache,
+            SSPRK32ConstantCache, SSPRK32Cache,
             SSPRK33ConstantCache, SSPRK33Cache,
             SSPRK43ConstantCache, SSPRK43Cache,
             SSPRK432ConstantCache, SSPRK432Cache,
@@ -107,6 +113,7 @@ end
         out, Θ, dt, y₀, y₁, k,
         cache::Union{
             SSPRK22ConstantCache, SSPRK22Cache,
+            SSPRK32ConstantCache, SSPRK32Cache,
             SSPRK33ConstantCache, SSPRK33Cache,
             SSPRK43ConstantCache, SSPRK43Cache,
             SSPRK432ConstantCache, SSPRK432Cache,
@@ -122,6 +129,7 @@ end
         out, Θ, dt, y₀, y₁, k,
         cache::Union{
             SSPRK22ConstantCache, SSPRK22Cache,
+            SSPRK32ConstantCache, SSPRK32Cache,
             SSPRK33ConstantCache, SSPRK33Cache,
             SSPRK43ConstantCache, SSPRK43Cache,
             SSPRK432ConstantCache, SSPRK432Cache,
@@ -138,6 +146,7 @@ end
         Θ, dt, y₀, y₁, k,
         cache::Union{
             SSPRK22ConstantCache, SSPRK22Cache,
+            SSPRK32ConstantCache, SSPRK32Cache,
             SSPRK33ConstantCache, SSPRK33Cache,
             SSPRK43ConstantCache, SSPRK43Cache,
             SSPRK432ConstantCache, SSPRK432Cache,
@@ -152,6 +161,7 @@ end
         Θ, dt, y₀, y₁, k,
         cache::Union{
             SSPRK22ConstantCache, SSPRK22Cache,
+            SSPRK32ConstantCache, SSPRK32Cache,
             SSPRK33ConstantCache, SSPRK33Cache,
             SSPRK43ConstantCache, SSPRK43Cache,
             SSPRK432ConstantCache, SSPRK432Cache,
@@ -167,6 +177,7 @@ end
         out, Θ, dt, y₀, y₁, k,
         cache::Union{
             SSPRK22ConstantCache, SSPRK22Cache,
+            SSPRK32ConstantCache, SSPRK32Cache,
             SSPRK33ConstantCache, SSPRK33Cache,
             SSPRK43ConstantCache, SSPRK43Cache,
             SSPRK432ConstantCache, SSPRK432Cache,
@@ -183,6 +194,7 @@ end
         out, Θ, dt, y₀, y₁, k,
         cache::Union{
             SSPRK22ConstantCache, SSPRK22Cache,
+            SSPRK32ConstantCache, SSPRK32Cache,
             SSPRK33ConstantCache, SSPRK33Cache,
             SSPRK43ConstantCache, SSPRK43Cache,
             SSPRK432ConstantCache, SSPRK432Cache,
