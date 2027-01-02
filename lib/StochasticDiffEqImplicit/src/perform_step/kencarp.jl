@@ -1,4 +1,4 @@
-@muladd function perform_step!(integrator, cache::SKenCarpConstantCache)
+@muladd function perform_step!(integrator, cache::SKenCarpConstantCache, repeat_step = false)
     (; t, dt, uprev, u, p, f) = integrator
     g = integrator.f.g
     (; nlsolver) = cache
@@ -145,7 +145,7 @@
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::SKenCarpCache)
+@muladd function perform_step!(integrator, cache::SKenCarpCache, repeat_step = false)
     (; t, dt, uprev, u, p, f) = integrator
     g = integrator.f.g
     (; z₁, z₂, z₃, z₄, k1, k2, k3, k4, atmp) = cache

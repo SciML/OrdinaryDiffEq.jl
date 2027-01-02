@@ -8,7 +8,7 @@ IRI1 perform_step! implementation (constant cache, out-of-place)
 This implements a drift-implicit weak order 2 stochastic Runge-Kutta method
 based on the RI1 scheme with theta-method implicitization of the drift.
 """
-@muladd function perform_step!(integrator, cache::IRI1ConstantCache)
+@muladd function perform_step!(integrator, cache::IRI1ConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     (;
         nlsolver, a021, a031, a032, a121, a131, b021, b031, b121, b131,
@@ -224,7 +224,7 @@ end
 """
 IRI1 perform_step! implementation (mutable cache, in-place)
 """
-@muladd function perform_step!(integrator, cache::IRI1Cache)
+@muladd function perform_step!(integrator, cache::IRI1Cache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     (;
         _dW, _dZ, chi1, g1, g2, g3, k1, k2, k3, H02, H03, H12, H13, H22, H23,

@@ -1,4 +1,4 @@
-@muladd function perform_step!(integrator, cache::SRA1ConstantCache)
+@muladd function perform_step!(integrator, cache::SRA1ConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     gpdt = integrator.f.g(uprev, p, t + dt)
     sqrt3 = sqrt(3one(eltype(W.dW)))
@@ -55,7 +55,7 @@ end
 end
 =#
 
-@muladd function perform_step!(integrator, cache::SRA1Cache)
+@muladd function perform_step!(integrator, cache::SRA1Cache, repeat_step = false)
     (; chi2, tmp1, E₁, E₂, gt, k₁, k₂, gpdt, tmp) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
     integrator.f.g(gt, uprev, p, t)
@@ -103,7 +103,7 @@ end
     end
 end
 
-@muladd function perform_step!(integrator, cache::SRA2ConstantCache)
+@muladd function perform_step!(integrator, cache::SRA2ConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     (; a21, b21, c02, c11, c12, α1, α2, beta12, beta21, beta22) = cache
     sqrt3 = sqrt(3one(eltype(W.dW)))
@@ -134,7 +134,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::SRA2Cache)
+@muladd function perform_step!(integrator, cache::SRA2Cache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     (; chi2, tab, g1, g2, k1, k2, E₁, E₂, tmp) = cache
     (; a21, b21, c02, c11, c12, α1, α2, beta12, beta21, beta22) = cache.tab
@@ -182,7 +182,7 @@ end
     end
 end
 
-@muladd function perform_step!(integrator, cache::ThreeStageSRAConstantCache)
+@muladd function perform_step!(integrator, cache::ThreeStageSRAConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     (;
         a21, a31, a32, b21, b31, b32, c02, c03, c11, c12, c13, α1, α2,
@@ -241,7 +241,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::ThreeStageSRACache)
+@muladd function perform_step!(integrator, cache::ThreeStageSRACache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     (; chi2, tab, g1, g2, g3, k1, k2, k3, E₁, E₂, tmp, gtmp) = cache
     (;
@@ -362,7 +362,7 @@ end
 end
 =#
 
-@muladd function perform_step!(integrator, cache::SRACache)
+@muladd function perform_step!(integrator, cache::SRACache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     (; H0, A0temp, B0temp, ftmp, gtmp, chi2, atemp, btemp, E₁, E₁temp, E₂, tmp) = cache
     (; c₀, c₁, A₀, B₀, α, β₁, β₂, stages) = cache.tab
@@ -432,7 +432,7 @@ end
     end
 end
 
-@muladd function perform_step!(integrator, cache::SRAConstantCache)
+@muladd function perform_step!(integrator, cache::SRAConstantCache, repeat_step = false)
     (; c₀, c₁, A₀, B₀, α, β₁, β₂, stages, H0) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
     sqrt3 = sqrt(3one(eltype(W.dW)))

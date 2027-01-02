@@ -89,6 +89,7 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
     end
     @time @safetestset "Lamba resize!" include("lamba_resize_tests.jl")
     @time @safetestset "EM addat!" include("em_addat_tests.jl")
+    @time @safetestset "perform_step! repeat_step argument" include("repeat_step_tests.jl")
 
     @time @safetestset "RKMilCommute Ito diagonal update (scalar iip + nondiag alloc)" begin
         using StochasticDiffEqLowOrder

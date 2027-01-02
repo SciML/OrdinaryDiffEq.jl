@@ -1,4 +1,4 @@
-@muladd function perform_step!(integrator, cache::DRI1ConstantCache)
+@muladd function perform_step!(integrator, cache::DRI1ConstantCache, repeat_step = false)
     (;
         a021, a031, a032, a121, a131, b021, b031, b121, b131, b221, b222, b223, b231,
         b232, b233, α1, α2, α3, c02, c03, c12, c13, beta11, beta12, beta13, beta22,
@@ -170,7 +170,7 @@
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::DRI1Cache)
+@muladd function perform_step!(integrator, cache::DRI1Cache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     (;
         _dW, _dZ, chi1, tab, g1, g2, g3, k1, k2, k3, H02, H03, H12,
@@ -335,7 +335,7 @@ end
     end
 end
 
-@muladd function perform_step!(integrator, cache::DRI1NMCache)
+@muladd function perform_step!(integrator, cache::DRI1NMCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     (;
         _dW, chi1, tab, g1, g2, g3, k1, k2, k3, H02, H03,
@@ -450,7 +450,7 @@ end
 end
 
 # Roessler SRK for first order weak approx
-@muladd function perform_step!(integrator, cache::RDI1WMConstantCache)
+@muladd function perform_step!(integrator, cache::RDI1WMConstantCache, repeat_step = false)
     (; a021, b021, α1, α2, c02, beta11, NORMAL_ONESIX_QUANTILE) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
 
@@ -496,7 +496,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::RDI1WMCache)
+@muladd function perform_step!(integrator, cache::RDI1WMCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     (; _dW, chi1, tab, g1, k1, k2, H02, tmp1) = cache
     (; a021, b021, α1, α2, c02, beta11, NORMAL_ONESIX_QUANTILE) = tab
@@ -547,7 +547,7 @@ end
 
 # Stratonovich sense
 
-@muladd function perform_step!(integrator, cache::RSConstantCache)
+@muladd function perform_step!(integrator, cache::RSConstantCache, repeat_step = false)
     (;
         a021, a031, a032, a131, a141, b031, b032, b121, b131, b132, b141, b142, b143,
         b221, b231, b331, b332, b341, b342, α1, α2, α3, α4, c02, c03, c13, c14,
@@ -740,7 +740,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::RSCache)
+@muladd function perform_step!(integrator, cache::RSCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     (;
         _dW, _dZ, chi1, tab, g1, g2, g3, g4, k1, k2, k3, H02,
@@ -942,7 +942,7 @@ end
 end
 
 # PL1WM
-@muladd function perform_step!(integrator, cache::PL1WMConstantCache)
+@muladd function perform_step!(integrator, cache::PL1WMConstantCache, repeat_step = false)
     (; NORMAL_ONESIX_QUANTILE) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
 
@@ -1048,7 +1048,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::PL1WMCache)
+@muladd function perform_step!(integrator, cache::PL1WMCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     (; _dW, _dZ, chi1, tab, g1, k1, k2, Y, Yp, Ym, tmp1, tmpg1, tmpg2, Ulp, Ulm) = cache
     (; NORMAL_ONESIX_QUANTILE) = cache.tab
@@ -1163,7 +1163,7 @@ end
 end
 
 # PL1WMA
-@muladd function perform_step!(integrator, cache::PL1WMAConstantCache)
+@muladd function perform_step!(integrator, cache::PL1WMAConstantCache, repeat_step = false)
     (; NORMAL_ONESIX_QUANTILE) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
 
@@ -1192,7 +1192,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::PL1WMACache)
+@muladd function perform_step!(integrator, cache::PL1WMACache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     (; _dW, chi1, tab, g1, k1, k2, Y, tmp1) = cache
     (; NORMAL_ONESIX_QUANTILE) = cache.tab
@@ -1231,7 +1231,7 @@ end
 end
 
 # NON
-@muladd function perform_step!(integrator, cache::NONConstantCache)
+@muladd function perform_step!(integrator, cache::NONConstantCache, repeat_step = false)
     (;
         c01,
         c02, c03, c04, cj1, cj2, cj3, cj4, cjl2, cjl3, clj2, clj3, a0021, a0032, a0043,
@@ -1479,7 +1479,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::NONCache)
+@muladd function perform_step!(integrator, cache::NONCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     (;
         _dW, _dZ, chi1, tab, gtmp, ktmp, Y100, Y200, Y300,
@@ -1716,7 +1716,7 @@ end
 end
 
 # COM
-@muladd function perform_step!(integrator, cache::COMConstantCache)
+@muladd function perform_step!(integrator, cache::COMConstantCache, repeat_step = false)
     (;
         c01, c02, c03, c04, cj1, cj2, cj3, cj4, a0021, a0032, a0043, aj021,
         aj041, a0j21, a0j31, a0j32, a0j41, ajj21, ajj31, ajj32, ajj41, ajj42,
@@ -1860,7 +1860,7 @@ end
 end
 
 # COM
-@muladd function perform_step!(integrator, cache::COMCache)
+@muladd function perform_step!(integrator, cache::COMCache, repeat_step = false)
     (;
         _dW, tab, gtmp, ktmp, Y10, Y20, Y30, Y40, Y1j, Y2j, Y3j, Y4j, tmpu,
         tmpu2,
@@ -2017,7 +2017,7 @@ end
 end
 
 # NON2
-@muladd function perform_step!(integrator, cache::NON2ConstantCache)
+@muladd function perform_step!(integrator, cache::NON2ConstantCache, repeat_step = false)
     (;
         c01, c02, c03, c04, cj1, cj2, cj3, cj4, a0021, a0032, a0043, aj021,
         aj041, a0j21, a0j31, a0j32, a0j41, ajj21, ajj31, ajj32, ajj41, ajj42,
@@ -2180,7 +2180,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::NON2Cache)
+@muladd function perform_step!(integrator, cache::NON2Cache, repeat_step = false)
     (;
         _dW, _dZ, chi1, Ihat2, tab, gtmp, gtmp1, ktmp, Y10, Y20,
         Y30, Y40, Y1j, Y2j, Y3j, Y4j, tmpu, tmpu2,
@@ -2364,7 +2364,7 @@ end
 end
 
 # SIE / SME
-@muladd function perform_step!(integrator, cache::SIESMEConstantCache)
+@muladd function perform_step!(integrator, cache::SIESMEConstantCache, repeat_step = false)
     (;
         α1, α2, γ1, λ1, λ2, λ3, µ1, µ2, µ3, µ0, µbar0, λ0, λbar0, ν1, ν2, β2, β3, δ2,
         δ3,
@@ -2418,7 +2418,7 @@ end
 end
 
 # SIE / SME
-@muladd function perform_step!(integrator, cache::SIESMECache)
+@muladd function perform_step!(integrator, cache::SIESMECache, repeat_step = false)
     (; W2, W3, tab, k0, k1, g0, g1, g2, tmpu) = cache
     (;
         α1, α2, γ1, λ1, λ2, λ3, µ1, µ2, µ3, µ0, µbar0,
@@ -2465,7 +2465,7 @@ function W2Ito_I2(_dW, xi, eta2, k, l)
     end
 end
 
-@muladd function perform_step!(integrator, cache::W2Ito1ConstantCache)
+@muladd function perform_step!(integrator, cache::W2Ito1ConstantCache, repeat_step = false)
     (;
         a021, a031, a032, a121, a131, b021, b031, b121, b131, b221, α1, α2, α3,
         beta01, beta02, beta03, beta11, beta13, NORMAL_ONESIX_QUANTILE,
@@ -2598,7 +2598,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::W2Ito1Cache)
+@muladd function perform_step!(integrator, cache::W2Ito1Cache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     (;
         _dW, _dZ, chi1, tab, g1, g2, g3, k1, k2, k3, H02, H03,

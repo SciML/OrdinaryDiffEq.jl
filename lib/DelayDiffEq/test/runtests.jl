@@ -165,6 +165,9 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "SDDE"
     @time @safetestset "SDDE Implicit Method Tests" begin
         include("sdde/implicit_methods.jl")
     end
+    @time @safetestset "SDDE Explicit Method Tests" begin
+        include("sdde/explicit_methods.jl")
+    end
 end
 
 if TEST_GROUP == "QA" && isempty(VERSION.prerelease)

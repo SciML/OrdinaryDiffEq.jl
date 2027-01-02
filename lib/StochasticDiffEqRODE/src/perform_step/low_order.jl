@@ -1,24 +1,24 @@
-@muladd function perform_step!(integrator, cache::RandomEMConstantCache)
+@muladd function perform_step!(integrator, cache::RandomEMConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     u = uprev .+ dt .* integrator.f(uprev, p, t, W.curW)
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::RandomEMCache)
+@muladd function perform_step!(integrator, cache::RandomEMCache, repeat_step = false)
     (; rtmp) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
     integrator.f(rtmp, uprev, p, t, W.curW)
     @.. u = uprev + dt * rtmp
 end
 
-@muladd function perform_step!(integrator, cache::RandomTamedEMConstantCache)
+@muladd function perform_step!(integrator, cache::RandomTamedEMConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     ftmp = integrator.f(uprev, p, t, W.curW)
     u = uprev .+ dt .* ftmp ./ (1 .+ dt .* norm(ftmp))
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::RandomTamedEMCache)
+@muladd function perform_step!(integrator, cache::RandomTamedEMCache, repeat_step = false)
     (; rtmp) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
     integrator.f(rtmp, uprev, p, t, W.curW)
@@ -26,7 +26,7 @@ end
     @.. u = uprev + dt * rtmp / tamed
 end
 
-@muladd function perform_step!(integrator, cache::RandomHeunConstantCache)
+@muladd function perform_step!(integrator, cache::RandomHeunConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     ftmp = integrator.f(uprev, p, t, W.curW)
     tmp = @.. uprev + dt * ftmp
@@ -35,7 +35,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::RandomHeunCache)
+@muladd function perform_step!(integrator, cache::RandomHeunCache, repeat_step = false)
     (; tmp, rtmp1, rtmp2, wtmp) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
     integrator.f(rtmp1, uprev, p, t, W.curW)
@@ -73,7 +73,7 @@ function path_integrals(W, t, dt, w0)
         I2 + (tend - tprev) * (vprev^2 + vprev * vend + vend^2) / 3
 end
 
-@muladd function perform_step!(integrator, cache::RandomTaylor15ConstantCache)
+@muladd function perform_step!(integrator, cache::RandomTaylor15ConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     w0 = W.curW
     adt = abs(dt)
@@ -89,7 +89,7 @@ end
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::RandomTaylor15Cache)
+@muladd function perform_step!(integrator, cache::RandomTaylor15Cache, repeat_step = false)
     (; tmp, rtmp, rtmp0, rtmpp, rtmpm) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
     w0 = W.curW

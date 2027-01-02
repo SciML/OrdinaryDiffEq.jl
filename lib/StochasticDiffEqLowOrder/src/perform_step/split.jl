@@ -1,4 +1,4 @@
-@muladd function perform_step!(integrator, cache::SplitEMConstantCache)
+@muladd function perform_step!(integrator, cache::SplitEMConstantCache, repeat_step = false)
     (; t, dt, uprev, u, W, p, f) = integrator
     u = dt * (
         integrator.f.f1(uprev, p, t) +
@@ -8,7 +8,7 @@
     integrator.u = u
 end
 
-@muladd function perform_step!(integrator, cache::SplitEMCache)
+@muladd function perform_step!(integrator, cache::SplitEMCache, repeat_step = false)
     (; rtmp1, rtmp2) = cache
     (; t, dt, uprev, u, W, p, f) = integrator
 

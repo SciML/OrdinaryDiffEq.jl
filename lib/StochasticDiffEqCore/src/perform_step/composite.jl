@@ -10,13 +10,13 @@
     return
 end
 
-@inline function perform_step!(integrator, cache::StochasticCompositeCache)
+@inline function perform_step!(integrator, cache::StochasticCompositeCache, repeat_step = false)
     if cache.current == 1
-        perform_step!(integrator, @inbounds(cache.caches[1]))
+        perform_step!(integrator, @inbounds(cache.caches[1]), repeat_step)
     elseif cache.current == 2
-        perform_step!(integrator, @inbounds(cache.caches[2]))
+        perform_step!(integrator, @inbounds(cache.caches[2]), repeat_step)
     else
-        perform_step!(integrator, @inbounds(cache.caches[cache.current]))
+        perform_step!(integrator, @inbounds(cache.caches[cache.current]), repeat_step)
     end
     return
 end
