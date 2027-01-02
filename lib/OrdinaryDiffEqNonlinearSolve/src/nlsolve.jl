@@ -233,6 +233,15 @@ function nlsolve!(
 
             # divergence
             if check_div′ && θ > 2
+                if ndz <= κ && stage_at_roundoff(nlsolver, integrator)
+                    @SciMLMessage(
+                        lazy"Newton iteration converged at floating point limit: θ = $(θ), ndz = $(ndz)",
+                        integrator.opts.verbose, :convergence_limit
+                    )
+                    nlsolver.status = Convergence
+                    nlsolver.nfails = 0
+                    break
+                end
                 @SciMLMessage(
                     lazy"Newton iteration diverging: θ = $(θ) > 2, ndz = $(ndz), ndzprev = $(ndzprev)",
                     integrator.opts.verbose, :newton_convergence

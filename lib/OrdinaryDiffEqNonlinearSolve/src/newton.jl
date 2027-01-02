@@ -471,6 +471,39 @@ end
 # arithmetic that produced them.
 @inline roundoff_level(::Type{T}) where {T} = 8 * eps(real(one(T)))
 
+stage_at_roundoff(nlsolver, integrator) = false
+
+function stage_at_roundoff(nlsolver::NLSolver{<:NLNewton, true}, integrator)
+    (; z, ztmp, tmp, α, γ, method, cache) = nlsolver
+    method === COEFFICIENT_MULTISTEP || return false
+    f = nlsolve_f(integrator)
+    f isa DAEFunction && return false
+    M = f.mass_matrix
+    M isa LinearAlgebra.Diagonal{<:Real, <:Vector} && any(iszero, M.diag) || return false
+    z isa Vector{<:AbstractFloat} || return false
+
+    (; tstep, invγdt, atmp, dz, k, ustep) = cache
+    radius = 2 * roundoff_level(eltype(z)) * maxabs(z)
+    isfinite(radius) && maxabs(dz) <= radius || return false
+
+    (; p, dt) = integrator
+    # Probe past the Newton candidate within the round-off neighborhood. A
+    # small correction with a residual of the same sign still needs solving.
+    @.. broadcast = false ustep = z - 2 * dz
+    all(isfinite, ustep) || return false
+    residual, _ = _compute_rhs!(tmp, ztmp, ustep, γ, α, tstep, k, invγdt, method, p, dt, f, z)
+    copyto!(atmp, residual)
+    shifted, _ = _compute_rhs!(tmp, ztmp, ustep, γ, α, tstep, k, invγdt, method, p, dt, f, ustep)
+    if SciMLBase.has_stats(integrator)
+        OrdinaryDiffEqCore.increment_nf!(integrator.stats, 2)
+    end
+
+    return all(eachindex(atmp, shifted)) do i
+        a, b = atmp[i], shifted[i]
+        isfinite(a) && isfinite(b) && (iszero(a) || iszero(b) || signbit(a) != signbit(b))
+    end
+end
+
 maxabs(x::Number) = abs(x)
 maxabs(x) = maximum(abs, x)
 
