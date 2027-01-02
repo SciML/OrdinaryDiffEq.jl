@@ -113,3 +113,28 @@ end
         @test sol.u[end] ≈ exact rtol = 1.0e-8
     end
 end
+
+@testset "Documented Quadrature damping thresholds" begin
+    decay = ODEProblem((u, p, t) -> -1.0e8 * u, 1.0, (0.0, 1.0))
+    doc = Base.Docs.docstr(Base.Docs.Binding(OrdinaryDiffEqSDC, :SDC))
+    rows = [
+        strip.(split(line, '|'; keepempty = false))
+            for line in split(join(doc.text), '\n') if startswith(line, '|')
+    ]
+    @test ["Legendre Radau-right nodes", "`LU`", "`MIN_SR_S`", "`BE`"] in rows
+    for m in 2:5
+        counts = map((SDCSweeper.LU, SDCSweeper.MIN_SR_S, SDCSweeper.BE)) do sweeper
+            findfirst(1:9) do k
+                alg = SDC(
+                    num_nodes = m, num_sweeps = k, sweeper = sweeper,
+                    node_type = SDCNodes.Legendre, quad_type = SDCQuadrature.RadauRight,
+                    step_update = SDCStepUpdate.Quadrature
+                )
+                sol = solve(decay, alg; dt = 1.0, adaptive = false)
+                @test SciMLBase.successful_retcode(sol)
+                return abs(last(sol.u)) < 1
+            end
+        end
+        @test [string(m), string.(counts)...] in rows
+    end
+end

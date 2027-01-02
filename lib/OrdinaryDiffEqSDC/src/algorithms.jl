@@ -27,6 +27,26 @@ Adaptive whenever `num_sweeps > 0`. The embedded estimate is the difference betw
 formed from the last two sweeps, which costs a handful of `axpy`s because both
 iterates are already in the cache.
 
+For scalar decay at `z = λΔt = -1e8`, the table gives the first sweep at which
+`SDCStepUpdate.Quadrature` damps the mode (`|R(z)| < 1`).
+
+| Legendre Radau-right nodes | `LU` | `MIN_SR_S` | `BE` |
+|:--------------------------|---:|---------:|---:|
+| 2 | 2 | 2 | 2 |
+| 3 | 3 | 4 | 2 |
+| 4 | 4 | 6 | 2 |
+| 5 | 5 | 7 | 2 |
+
+The tabulated `MIN_SR_S` coefficients make the stiff-limit iteration matrix
+approximately nilpotent, so larger `|z|` can require more sweeps. On the same
+Legendre Radau-right nodes, `SDCStepUpdate.LastNode` with `LU` or `BE` has zero
+stiff-limit amplification from the first sweep.
+
+On an adaptive trial with `K` sweeps, the embedded update uses sweep `K-1`.
+One extra sweep lets that update reach the same damping threshold at the trial
+step size. The controller uses the scaled difference between the two updates
+and can reduce the step size.
+
 On a `SplitODEProblem` the sweep is semi-implicit: `f1` goes through `QΔ` and a
 nonlinear solve per node as above, while `f2` goes through the strictly lower
 triangular `explicit_sweeper` and is only ever evaluated at solved node values.
@@ -69,8 +89,10 @@ Dense output is the collocation polynomial through the final sweep's node values
     - `sweeper`: the preconditioner `QΔ`. `SDCSweeper.BE` (implicit Euler between
         the nodes), `.FE` (explicit Euler between the nodes), `.Trapezoid`, `.LU`
         (Weiser's LU trick), `.Picard` (`QΔ = 0`), `.BEpar` (diagonal, implicit
-        Euler from the step start to each node) or `.MIN_SR_NS` (diagonal,
-        `diag(τ)/M`).
+        Euler from the step start to each node), `.MIN_SR_NS` (diagonal,
+        `diag(τ)/M`), `.MIN_SR_S` (diagonal, tabulated for stiff problems) or
+        `.MIN_SR_FLEX` (diagonal, `diag(τ)/k` on sweep `k`, falling back to
+        `.MIN_SR_S` past sweep `M`).
     - `explicit_sweeper`: the preconditioner for `f2` when the problem is a
         `SplitODEProblem`, `SDCSweeper.FE` (explicit Euler between the nodes) or
         `.Picard` (`f2` lagged a whole sweep). Ignored otherwise.
