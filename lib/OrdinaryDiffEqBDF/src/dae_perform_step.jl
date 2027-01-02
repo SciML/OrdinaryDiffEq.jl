@@ -373,14 +373,14 @@ function perform_step!(
             lte, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
+        OrdinaryDiffEqCore.set_EEst!(integrator, _dfbdf_error_norm(integrator, atmp))
 
         terk = estimate_terk(integrator, cache, k + 1, Val(max_order), u)
         atmp = calculate_residuals(
             terk, uprev, u, integrator.opts.abstol,
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
-        cache.terk = integrator.opts.internalnorm(atmp, t)
+        cache.terk = _dfbdf_error_norm(integrator, atmp)
 
         if k > 1
             terkm1 = estimate_terk(integrator, cache, k, Val(max_order), u)
@@ -389,7 +389,7 @@ function perform_step!(
                 integrator.opts.abstol, integrator.opts.reltol,
                 integrator.opts.internalnorm, t
             )
-            cache.terkm1 = integrator.opts.internalnorm(atmp, t)
+            cache.terkm1 = _dfbdf_error_norm(integrator, atmp)
         end
         if k > 2
             terkm2 = estimate_terk(integrator, cache, k - 1, Val(max_order), u)
@@ -398,7 +398,7 @@ function perform_step!(
                 integrator.opts.abstol, integrator.opts.reltol,
                 integrator.opts.internalnorm, t
             )
-            cache.terkm2 = integrator.opts.internalnorm(atmp, t)
+            cache.terkm2 = _dfbdf_error_norm(integrator, atmp)
         end
         if cache.qwait == 0 && k < max_order
             atmp = calculate_residuals(
@@ -406,7 +406,7 @@ function perform_step!(
                 integrator.opts.abstol, integrator.opts.reltol,
                 integrator.opts.internalnorm, t
             )
-            cache.terkp1 = integrator.opts.internalnorm(atmp, t)
+            cache.terkp1 = _dfbdf_error_norm(integrator, atmp)
         else
             cache.terkp1 = zero(cache.terk)
         end
@@ -528,13 +528,13 @@ function perform_step!(
             atmp, terk_tmp, uprev, u, abstol, reltol,
             internalnorm, t
         )
-        OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(atmp, t))
+        OrdinaryDiffEqCore.set_EEst!(integrator, _dfbdf_error_norm(integrator, atmp))
         estimate_terk!(integrator, cache, k + 1, Val(max_order))
         calculate_residuals!(
             atmp, terk_tmp, uprev, u, abstol, reltol,
             internalnorm, t
         )
-        cache.terk = integrator.opts.internalnorm(atmp, t)
+        cache.terk = _dfbdf_error_norm(integrator, atmp)
 
         if k > 1
             estimate_terk!(integrator, cache, k, Val(max_order))
@@ -543,7 +543,7 @@ function perform_step!(
                 integrator.opts.abstol, integrator.opts.reltol,
                 integrator.opts.internalnorm, t
             )
-            cache.terkm1 = integrator.opts.internalnorm(atmp, t)
+            cache.terkm1 = _dfbdf_error_norm(integrator, atmp)
         end
         if k > 2
             estimate_terk!(integrator, cache, k - 1, Val(max_order))
@@ -552,7 +552,7 @@ function perform_step!(
                 integrator.opts.abstol, integrator.opts.reltol,
                 integrator.opts.internalnorm, t
             )
-            cache.terkm2 = integrator.opts.internalnorm(atmp, t)
+            cache.terkm2 = _dfbdf_error_norm(integrator, atmp)
         end
         if cache.qwait == 0 && k < max_order
             calculate_residuals!(
@@ -560,7 +560,7 @@ function perform_step!(
                 integrator.opts.abstol, integrator.opts.reltol,
                 integrator.opts.internalnorm, t
             )
-            cache.terkp1 = integrator.opts.internalnorm(atmp, t)
+            cache.terkp1 = _dfbdf_error_norm(integrator, atmp)
         else
             cache.terkp1 = zero(cache.terkp1)
         end

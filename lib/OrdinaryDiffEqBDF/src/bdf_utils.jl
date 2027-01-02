@@ -624,6 +624,22 @@ function reset_qndf2_history!(integrator, cache)
     return clear_qndf2_history!(integrator, cache)
 end
 
+# A jump in algebraic sensitivities at startup need not shrink with dt.
+function _dfbdf_error_norm(integrator, atmp)
+    dvars = integrator.differential_vars
+    T = eltype(atmp)
+    if integrator.cache.iters_from_event == 0 && dvars !== nothing &&
+            (dvars isa Bool ? !dvars : any(!, dvars)) &&
+            isconcretetype(T) && SciMLBase.value(T) !== T
+        atmp = _dfbdf_primal(atmp, dvars)
+    end
+    return integrator.opts.internalnorm(atmp, integrator.t)
+end
+
+_dfbdf_primal(a::Number, dvars) = first(dvars) ? a : convert(typeof(a), SciMLBase.value(a))
+_dfbdf_primal(a::AbstractArray, dvars::Bool) = map(x -> _dfbdf_primal(x, dvars), a)
+_dfbdf_primal(a::AbstractArray, dvars) = map(_dfbdf_primal, a, dvars)
+
 function clear_qndf2_history!(integrator, cache)
     cache.dtₙ₋₁ = zero(integrator.dt)
     cache.dtₙ₋₂ = zero(integrator.dt)
