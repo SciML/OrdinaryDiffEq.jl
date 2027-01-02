@@ -1177,11 +1177,15 @@ function finish_init!(
 
     handle_dt!(integrator, dt)
 
-    # Noise process initialization for SDE/RODE integrators
-    if !isnothing(integrator.W)
+    # Noise process initialization for SDE/RODE/jump integrators.
+    # Pure-jump problems have `W === nothing` and still need `P.dt` so the
+    # following `setup_next_step!` draws Poisson counts for a nonzero interval.
+    if !isnothing(integrator.W) || !isnothing(integrator.P)
         modify_dt_for_tstops!(integrator)
-        integrator.sqdt = integrator.tdir * sqrt(abs(integrator.dt))
-        integrator.W.dt = integrator.dt
+        if !isnothing(integrator.W)
+            integrator.sqdt = integrator.tdir * sqrt(abs(integrator.dt))
+            integrator.W.dt = integrator.dt
+        end
         !isnothing(integrator.P) && (integrator.P.dt = integrator.dt)
     end
 

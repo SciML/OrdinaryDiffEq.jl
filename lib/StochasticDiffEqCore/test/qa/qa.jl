@@ -71,6 +71,7 @@ const ODEC_STOCHASTIC_SURFACE = (
     OrdinaryDiffEqCore.reinit_noise!,
     OrdinaryDiffEqCore.reject_noise!,
     OrdinaryDiffEqCore.save_noise!,
+    OrdinaryDiffEqCore.setup_noise_next_step!,
 )
 
 # Solver-author API owned and declared `public` by OrdinaryDiffEqCore (all documented in
