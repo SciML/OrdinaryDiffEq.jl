@@ -10,7 +10,8 @@ import OrdinaryDiffEqCore: alg_stability_size,
     _ode_addsteps!,
     get_fsalfirstlast, isfsal,
     DerivativeOrderNotPossibleError, unwrap_alg, step_accept_controller!,
-    stepsize_controller!, get_current_adaptive_order, get_current_alg_order
+    stepsize_controller!, get_current_adaptive_order, get_current_alg_order,
+    ODEIntegrator
 using OrdinaryDiffEqCore: snapshot_controller, restore_controller!
 using FastBroadcast: Serial
 import MuladdMacro: @muladd
@@ -20,8 +21,9 @@ using TruncatedStacktraces: @truncate_stacktrace
 using TaylorDiff: TaylorDiff, TaylorArray, TaylorScalar
 using Symbolics: Symbolics, @variables, build_function
 using SymbolicUtils: SymbolicUtils
+using SparseArrays: AbstractSparseArray
 import CommonSolve: solve
-import SciMLBase: SciMLBase, unwrapped_f, alg_order
+import SciMLBase: SciMLBase, unwrapped_f, alg_order, resize_non_user_cache!
 import DiffEqBase: initialize!, calculate_residuals, calculate_residuals!
 import OrdinaryDiffEqCore
 import FunctionWrappers: FunctionWrapper
