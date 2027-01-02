@@ -1518,7 +1518,7 @@ function build_J_W(
         # If the user has chosen GMRES but no sparse Jacobian, assume that the dense
         # Jacobian is a bad idea and create a fully matrix-free solver. This can
         # be overridden with concrete_jac.
-        jacvec = JVPCache(f, copy(u), u, p, t, autodiff = alg_autodiff(alg))
+        jacvec = JVPCache(nlsolve_f(f, alg), copy(u), u, p, t, autodiff = alg_autodiff(alg))
 
         J = jacvec
         W = WOperator{IIP}(f.mass_matrix, dtgamma_prototype, J, _vec(u), jacvec)
@@ -1551,7 +1551,7 @@ function build_J_W(
             # `StaticWOperator(J - mass_matrix * inv(dtgamma))`.
             StaticWOperator(J - f.mass_matrix * invdtgamma_prototype, false)
         else
-            jacvec = JVPCache(f, copy(u), u, p, t, autodiff = alg_autodiff(alg))
+            jacvec = JVPCache(nlsolve_f(f, alg), copy(u), u, p, t, autodiff = alg_autodiff(alg))
 
             WOperator{IIP}(f.mass_matrix, dtgamma_prototype, J, _vec(u), jacvec)
         end
@@ -1686,7 +1686,7 @@ function resize_J_W!(cache, integrator, i, alg = cache_algorithm(integrator, cac
         if !islin
             if cache.J isa JVPCache
                 resize_JVPCache!(
-                    cache.J, f, cache.du1, integrator.u, alg_autodiff(alg)
+                    cache.J, nf, cache.du1, integrator.u, alg_autodiff(alg)
                 )
             elseif mismatched_jac_operator(cache.J, i)
                 if has_resize_method(cache.J)
@@ -1707,7 +1707,7 @@ function resize_J_W!(cache, integrator, i, alg = cache_algorithm(integrator, cac
             end
             if cache.W.jacvec isa AbstractSciMLOperator
                 resize_JVPCache!(
-                    cache.W.jacvec, f, cache.du1, integrator.u,
+                    cache.W.jacvec, nf, cache.du1, integrator.u,
                     alg_autodiff(alg)
                 )
             end

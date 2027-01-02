@@ -571,9 +571,9 @@ function daenlf(resid, z, p)
 end
 
 function odenlf(ztmp, z, p)
-    tmp, ustep, γ, α, tstep, k, invγdt, method, _p, dt, f = p
+    tmp, ustep, γ, α, tstep, k, invγdt, method, _p, dt, f, mass_matrix = p
     return _compute_rhs!(
-        tmp, ztmp, ustep, γ, α, tstep, k, invγdt, method, _p, dt, f, z
+        tmp, ztmp, ustep, γ, α, tstep, k, invγdt, method, _p, dt, f, z, mass_matrix
     )[1]
 end
 
@@ -937,7 +937,10 @@ function build_nlsolver(
                 nlp_params = if isdae
                     (tmp, ustep, α, tstep, k, invγdt, p, uprev, f)
                 else
-                    (tmp, ustep, γ, α, tstep, k, invγdt, DIRK, p, dt, f)
+                    (
+                        tmp, ustep, γ, α, tstep, k, invγdt, DIRK, p, dt, nf,
+                        get_mass_matrix(f),
+                    )
                 end
                 if use_w_reuse
                     NonlinearProblem(
@@ -1101,8 +1104,10 @@ function oopdaenlf(z, p)
 end
 
 function oopodenlf(z, p)
-    tmp, γ, α, tstep, invγdt, method, _p, dt, f = p
-    return _compute_rhs(tmp, γ, α, tstep, invγdt, method, _p, dt, f, z)[1]
+    tmp, γ, α, tstep, invγdt, method, _p, dt, f, mass_matrix = p
+    return _compute_rhs(
+        tmp, γ, α, tstep, invγdt, method, _p, dt, f, z, mass_matrix
+    )[1]
 end
 
 # `cache` is not always inferred. Inlined, this would be a slow run-time dispatch on all the fields.
@@ -1199,7 +1204,7 @@ function build_nlsolver(
             nlp_params = if isdae
                 (tmp, α, tstep, invγdt, p, uprev, f)
             else
-                (tmp, γ, α, tstep, invγdt, DIRK, p, dt, f)
+                (tmp, γ, α, tstep, invγdt, DIRK, p, dt, nf, get_mass_matrix(f))
             end
             inner_alg = _nlalg_with_linsolve(nlalg.alg, alg.linsolve)
             prob = NonlinearProblem(
