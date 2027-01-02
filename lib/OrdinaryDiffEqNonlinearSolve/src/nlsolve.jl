@@ -147,7 +147,8 @@ function nlsolve!(
         end
     end
 
-    (; maxiters, κ, fast_convergence_cutoff) = nlsolver
+    (; maxiters, fast_convergence_cutoff) = nlsolver
+    κ = newton_convergence_tolerance(nlsolver, integrator)
 
     apply_predictor!(nlsolver, integrator)
     initialize!(nlsolver, integrator)

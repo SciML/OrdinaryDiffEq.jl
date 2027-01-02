@@ -78,6 +78,55 @@ can_smooth_est(nlsolver::AbstractNLSolver) = can_smooth_est(nlsolver.cache)
 can_smooth_est(cache::AbstractNLSolverCache) = isnewton(cache)
 can_smooth_est(cache::NonlinearSolveCache) = cache.linsolve !== nothing
 
+"""
+    newton_tolerance_exponent(alg) -> Union{Nothing, Real}
+
+Return the exponent `p` that ties the convergence tolerance `κ` of an `NLNewton`
+solve to the integrator's relative tolerance, or `nothing` to use the `κ` of the
+inner solver unchanged.
+
+With an exponent, [`nlsolve!`](@ref) tests convergence against
+
+    min(κ, max(10 * eps(one(eltype(u))) / reltol, reltol^p))
+
+so the test never loosens what the inner solver was asked for, and never demands a
+residual below the precision the Newton correction is computed in.
+
+This suits a method that solves one nonlinear system per step, where the accuracy of
+that solve is the accuracy of the step — the BDF methods, and the `fnewt` tolerance
+`AdaptiveRadau` has used since #4431. For a multi-stage method each stage error
+reaches the step through the tableau weights, so a single exponent gives no relative
+bound on the step; those methods are not opted in here
+(SciML/OrdinaryDiffEq.jl#5450).
+
+`alg` is the algorithm that is stepping, with a composite algorithm resolved to its
+current member. Methods that opt in extend this function for their algorithm types.
+"""
+newton_tolerance_exponent(alg) = nothing
+
+# `κ` for this solve: tightened toward the integrator tolerance for an algorithm that
+# opted in, and floored at round-off so the test stays reachable (#5450).
+@inline function newton_convergence_tolerance(nlsolver::AbstractNLSolver, integrator)
+    κ = nlsolver.κ
+    isnewton(nlsolver) || return κ
+    # A fixed-step solve has no error control to mislead and no step-size retry to
+    # recover from an iteration-limit failure, so the tie is adaptive-only (#5450).
+    integrator.opts.adaptive || return κ
+    p = newton_tolerance_exponent(OrdinaryDiffEqCore.unwrap_alg(integrator, true))
+    p === nothing && return κ
+    reltol = integrator.opts.reltol
+    r = float(SciMLBase.value(reltol isa Number ? reltol : minimum(reltol)))
+    r > zero(r) || return κ
+    tied = r^p
+    tied < κ || return κ   # no tightening wanted: keep `κ` exactly as given
+    # The floor keeps the test reachable at tight tolerance. It is taken from the
+    # precision the Newton correction is computed in, not from whatever type the
+    # tolerance happens to be stored in, and the outer `min` means it can never
+    # loosen the `κ` the inner solver was given.
+    u_eps = eps(float(real(typeof(SciMLBase.value(one(eltype(integrator.u)))))))
+    return convert(typeof(κ), min(κ, max(10 * u_eps / r, tied)))
+end
+
 is_always_new(nlsolver::AbstractNLSolver) = is_always_new(nlsolver.alg)
 check_div(nlsolver::AbstractNLSolver) = check_div(nlsolver.alg)
 check_div(alg) = isdefined(alg, :check_div) ? alg.check_div : true

@@ -2,6 +2,8 @@
 
 ABM32, ABM43, and ABM54 use their Adams–Bashforth predictors in steady steps; their numerical results change.
 
+ `ABDF2`, `QNDF1`, `QNDF2` and `QNDF` tie their Newton convergence tolerance to the integrator's relative tolerance; their numerical results change. Implicit algorithm authors can extend `OrdinaryDiffEqNonlinearSolve.newton_tolerance_exponent` to opt in.
+
 # OrdinaryDiffEq.jl v7 / DifferentialEquations.jl v8 Breaking Changes
 
 This release bumps to **SciMLBase v3**, **RecursiveArrayTools v4**, and includes breaking changes across **DiffEqBase**, **OrdinaryDiffEqCore**, and all solver sublibraries. It also coincides with the **DifferentialEquations.jl v8** umbrella release, which is itself a breaking change to the user-facing meta-package.
