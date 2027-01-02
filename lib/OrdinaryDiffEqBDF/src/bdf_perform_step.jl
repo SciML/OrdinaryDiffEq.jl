@@ -590,6 +590,9 @@ function initialize!(integrator, cache::QNDF2ConstantCache)
     return
 end
 
+qndf2_startup_ratio(dt, dtprev) = dt / dtprev
+qndf2_startup_ratio(dt::Float16, dtprev::Float16) = Float32(dt) / Float32(dtprev)
+
 function perform_step!(integrator, cache::QNDF2ConstantCache, repeat_step = false)
     if integrator.derivative_discontinuity
         reset_qndf2_history!(integrator, cache)
@@ -623,7 +626,11 @@ function perform_step!(integrator, cache::QNDF2ConstantCache, repeat_step = fals
     # `D` stays at the step size its differences were formed with, so a change of
     # `dt` scales them through `R * U` instead of rebuilding them from the
     # solution history, and a rejected attempt leaves `D` untouched.
-    if !startup && dt != dtₙ₋₁
+    # The first accepted step in this run leaves only a first difference.
+    if success_cnt == 1 && !iszero(dtₙ₋₁) && dt != dtₙ₋₁
+        d₁ = D[1] * qndf2_startup_ratio(dt, dtₙ₋₁)
+        d₂ = D[2]
+    elseif !startup && dt != dtₙ₋₁
         R!(k, dt / dtₙ₋₁, cache)
         R .= R * U
         d₁ = D[1] * R[1, 1] + D[2] * R[2, 1]
@@ -635,22 +642,30 @@ function perform_step!(integrator, cache::QNDF2ConstantCache, repeat_step = fals
 
     β₀ = inv((1 - κ) * γ₂)
     α₀ = 1
-
-    u₀ = uprev + d₁ + d₂
-    ϕ = (γ₁ * d₁ + γ₂ * d₂) * β₀
+    γdt = dt * β₀
 
     markfirststage!(nlsolver)
-
-    # initial guess
-    nlsolver.z = u₀
-
     mass_matrix = f.mass_matrix
 
-    if mass_matrix === I
-        nlsolver.tmp = @.. broadcast = false (u₀ - ϕ) / (dt * β₀)
+    # BDF1 uses the accepted predictor and the previous state as its history term.
+    if startup
+        nlsolver.z = uprev + D[1] + D[2]
+        if mass_matrix === I
+            nlsolver.tmp = @.. broadcast = false uprev / γdt
+        else
+            _tmp = mass_matrix * uprev
+            nlsolver.tmp = @.. broadcast = false _tmp / γdt
+        end
     else
-        _tmp = mass_matrix * @.. broadcast = false (u₀ - ϕ)
-        nlsolver.tmp = @.. broadcast = false _tmp / (dt * β₀)
+        u₀ = uprev + d₁ + d₂
+        ϕ = (γ₁ * d₁ + γ₂ * d₂) * β₀
+        nlsolver.z = u₀
+        if mass_matrix === I
+            nlsolver.tmp = @.. broadcast = false (u₀ - ϕ) / γdt
+        else
+            _tmp = mass_matrix * @.. broadcast = false (u₀ - ϕ)
+            nlsolver.tmp = @.. broadcast = false _tmp / γdt
+        end
     end
 
     nlsolver.γ = β₀
@@ -753,7 +768,12 @@ function perform_step!(integrator, cache::QNDF2Cache, repeat_step = false)
     # `D` stays at the step size its differences were formed with, so a change of
     # `dt` scales them through `R * U` instead of rebuilding them from the
     # solution history, and a rejected attempt leaves `D` untouched.
-    if !startup && dt != dtₙ₋₁
+    # The first accepted step in this run leaves only a first difference.
+    if success_cnt == 1 && !iszero(dtₙ₋₁) && dt != dtₙ₋₁
+        ρ = qndf2_startup_ratio(dt, dtₙ₋₁)
+        @.. broadcast = false Dtmp[1] = D[1] * ρ
+        @.. broadcast = false Dtmp[2] = D[2]
+    elseif !startup && dt != dtₙ₋₁
         R!(k, dt / dtₙ₋₁, cache)
         R .= R * U
         @.. broadcast = false Dtmp[1] = D[1] * R[1, 1] + D[2] * R[2, 1]
@@ -765,24 +785,31 @@ function perform_step!(integrator, cache::QNDF2Cache, repeat_step = false)
 
     β₀ = inv((1 - κ) * γ₂)
     α₀ = 1
-
-    u₀ = uprev + Dtmp[1] + Dtmp[2]
-    ϕ = (γ₁ * Dtmp[1] + γ₂ * Dtmp[2]) * β₀
+    γdt = dt * β₀
 
     markfirststage!(nlsolver)
-
-    # initial guess
-    nlsolver.z = u₀
-
     mass_matrix = f.mass_matrix
 
-    if mass_matrix === I
-        @.. broadcast = false tmp = (u₀ - ϕ) / (dt * β₀)
+    if startup
+        nlsolver.z = uprev + D[1] + D[2]
+        if mass_matrix === I
+            @.. broadcast = false tmp = uprev / γdt
+        else
+            mul!(ztmp, mass_matrix, uprev)
+            @.. broadcast = false tmp = ztmp / γdt
+        end
     else
-        dz = nlsolver.cache.dz
-        @.. broadcast = false dz = u₀ - ϕ
-        mul!(ztmp, mass_matrix, dz)
-        @.. broadcast = false tmp = ztmp / (dt * β₀)
+        u₀ = uprev + Dtmp[1] + Dtmp[2]
+        ϕ = (γ₁ * Dtmp[1] + γ₂ * Dtmp[2]) * β₀
+        nlsolver.z = u₀
+        if mass_matrix === I
+            @.. broadcast = false tmp = (u₀ - ϕ) / γdt
+        else
+            dz = nlsolver.cache.dz
+            @.. broadcast = false dz = u₀ - ϕ
+            mul!(ztmp, mass_matrix, dz)
+            @.. broadcast = false tmp = ztmp / γdt
+        end
     end
 
     nlsolver.γ = β₀
@@ -863,6 +890,9 @@ function perform_step!(
     if integrator.derivative_discontinuity
         dtprev = one(dt)
         order = 1
+        cache.dtprev = dtprev
+        cache.order = order
+        cache.prevorder = 1
         cache.nconsteps = 0
         cache.consfailcnt = 0
         for i in eachindex(D)
@@ -1002,6 +1032,9 @@ function perform_step!(
     if integrator.derivative_discontinuity
         dtprev = one(dt)
         order = 1
+        cache.dtprev = dtprev
+        cache.order = order
+        cache.prevorder = 1
         cache.nconsteps = 0
         cache.consfailcnt = 0
         for d in D
