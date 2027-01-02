@@ -727,24 +727,14 @@ function copy_solution_start!(integrator; refresh = false)
     idxs = integrator.opts.save_idxs
     if idxs === nothing
         copyat_or_push!(states, 1, u)
-        return nothing
+    elseif refresh && u isa Array && isassigned(states, 1) && states[1] isa Vector &&
+            eltype(states[1]) === eltype(u) && pointer(states[1]) != pointer(u) &&
+            (idxs isa Colon || (idxs isa AbstractVector{<:Integer} && !(idxs isa AbstractVector{Bool}))) &&
+            length(states[1]) == length(idxs isa Colon ? u : idxs)
+        copyto!(states[1], view(u, idxs))
+    else
+        copyat_or_push!(states, 1, u[idxs], Val{false})
     end
-    if refresh && u isa Array && isassigned(states, 1) && states[1] isa Vector
-        dst = states[1]
-        if eltype(dst) === eltype(u) && pointer(dst) != pointer(u)
-            if idxs isa AbstractVector{<:Integer} && !(idxs isa AbstractVector{Bool}) &&
-                    length(dst) == length(idxs)
-                # The staged selection already has its own storage. Refill it after
-                # initialization without allocating another array of saved components.
-                copyto!(dst, view(u, idxs))
-                return nothing
-            elseif idxs isa Colon && length(dst) == length(u)
-                copyto!(dst, vec(u))
-                return nothing
-            end
-        end
-    end
-    copyat_or_push!(states, 1, u[idxs], Val{false})
     return nothing
 end
 
@@ -764,7 +754,6 @@ function reset_solution_start!(integrator, saveat, erase_sol)
 
         if integrator.opts.save_start || (!isempty(saveat) && saveat[1] == integrator.t)
             copyat_or_push!(integrator.sol.t, 1, integrator.t)
-            # The input may be a view invalidated by the copy into the live state.
             copy_solution_start!(integrator)
         end
         if integrator.sol.u_analytic !== nothing
@@ -1028,11 +1017,8 @@ function SciMLBase.reinit!(
     if initialize_dae && !implicit_discrete
         validate_after_init || SciMLBase.initialize_dae!(integrator)
         update_uprev!(integrator)
-        # A restart stages the input before initialization. The first state
-        # must agree with the mapped parameters, just as it does on init.
-        if erase_sol && !isempty(integrator.sol.t) && !(integrator.initializealg isa NoInit)
+        erase_sol && !isempty(integrator.sol.t) && !(integrator.initializealg isa NoInit) &&
             copy_solution_start!(integrator; refresh = true)
-        end
     end
     if erase_sol && !check_storage && (initialize_dae || !integrator.opts.save_discretes)
         discretes = reinit_discrete_storage!(integrator, tspan)
@@ -1049,11 +1035,8 @@ function SciMLBase.reinit!(
     end
 
     integrator.callback_finalization_started = false
-    if !erase_sol
-        record_discrete_state!(integrator, nothing)
-    elseif integrator.opts.save_start
-        record_discrete_start!(integrator)
-    end
+    erase_sol || record_discrete_state!(integrator, nothing)
+    erase_sol && integrator.opts.save_start && record_discrete_state!(integrator, nothing; start = true)
     if reinit_callbacks
         initialize_callbacks!(integrator, initialize_save)
     elseif discretes !== nothing

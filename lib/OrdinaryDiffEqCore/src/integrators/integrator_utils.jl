@@ -454,14 +454,13 @@ for the symbolic index provider `sys`. The default does nothing.
 The solver calls this hook after each state appended by `savevalues!` or endpoint
 saving, when discrete saving is enabled and a collection exists. This includes
 repeated saves at a single time. The index `i` identifies that saved state.
-The initial state has a separate [`save_discrete_start!`](@ref) hook.
 When `reinit!` keeps the trajectory, the solver also calls this hook with
 `i = nothing` before restarting callbacks. This marks a continuation even
 if the preceding solve had no finalizer or was still in progress.
 For an ODEIntegrator, `finalizing` is true
 during finalization, including the automatic endpoint save. A continuation
-at the same time starts with `finalizing` false.
-For an interpolated save, the saved time `integrator.sol.t[i]` can
+at the same time starts with `finalizing` false. The initial solution buffer is
+constructed separately. For an interpolated save, the saved time `integrator.sol.t[i]` can
 differ from `integrator.t`. The integrator contains the live parameters, which
 may change again before the next discrete sample. Copy any values you retain.
 Do not modify the integrator or issue more saves from this hook.
@@ -471,35 +470,23 @@ save_discrete_state!(sys, integrator, i, finalizing) = nothing
 """
     OrdinaryDiffEqCore.save_discrete_start!(sys, integrator)
 
-Record metadata for the first state written by `save_start = true`.
-Extend this method for a symbolic index provider `sys` that needs the
-parameters in effect before callback initialization. The default does nothing.
-
-The solver calls this hook with slot one available on `init` and on a
-restart with `erase_sol = true`, even when `reinit_callbacks = false`.
-The hook requires discrete saving and a parameter history. It does not
-sample any clock. A retained restart uses [`save_discrete_state!`](@ref)
-with `i = nothing` instead.
-
-For composite algorithms the algorithm choice may still be unset at this point.
-Copy any values you retain. Do not modify the integrator or issue more saves.
+Record pre-callback metadata for slot one on `init` and erased `reinit!`
+when `save_start` and discrete history are enabled. The default does nothing.
+Copy any retained values and do not modify the integrator or issue saves.
 """
 save_discrete_start!(sys, integrator) = nothing
 
-@inline function record_discrete_start!(integrator)
+@inline function record_discrete_state!(integrator, i = integrator.saveiter; start = false)
     sol = integrator.sol
     hasfield(typeof(sol), :discretes) && sol.discretes !== nothing || return nothing
     isdefined(integrator.opts, :save_discretes) && !integrator.opts.save_discretes && return nothing
-    save_discrete_start!(SciMLBase.get_root_indp(sol.prob), integrator)
-    return nothing
-end
-
-@inline function record_discrete_state!(integrator, i = integrator.saveiter)
-    sol = integrator.sol
-    hasfield(typeof(sol), :discretes) && sol.discretes !== nothing || return nothing
-    isdefined(integrator.opts, :save_discretes) && !integrator.opts.save_discretes && return nothing
-    finalizing = integrator isa ODEIntegrator && integrator.callback_finalization_started
-    save_discrete_state!(SciMLBase.get_root_indp(sol.prob), integrator, i, finalizing)
+    sys = SciMLBase.get_root_indp(sol.prob)
+    if start
+        save_discrete_start!(sys, integrator)
+    else
+        finalizing = integrator isa ODEIntegrator && integrator.callback_finalization_started
+        save_discrete_state!(sys, integrator, i, finalizing)
+    end
     return nothing
 end
 
