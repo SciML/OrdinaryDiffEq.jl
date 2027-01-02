@@ -298,6 +298,16 @@ end
     # dt that does not evenly divide tspan still hits tspan[end] cleanly
     sol_uneven = solve(prob, Euler(); dt = 0.3)
     @test sol_uneven.t[end] == 1.0
+
+    # The roundoff correction must also work for single-precision time.
+    # A constant derivative makes the saved state independently checkable.
+    for T in (Float32, Float64), (t0, tend) in ((zero(T), one(T)), (one(T), zero(T)))
+        prob_const = ODEProblem((u, p, t) -> one(u), Float64(t0), (t0, tend))
+        sol_const = solve(prob_const, Euler(); dt = copysign(T(0.1), tend - t0))
+        @test length(sol_const.t) == 11
+        @test sol_const.t[end] == tend
+        @test isapprox(sol_const.u[end], Float64(tend); atol = 4 * eps(one(T)))
+    end
 end
 
 @testset "d_discontinuities: tprev advanced past discontinuity" begin
