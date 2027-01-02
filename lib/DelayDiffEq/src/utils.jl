@@ -93,6 +93,9 @@ end
 
 Return the absolute tolerance for solving the differential equation problem with state
 variable `u` and time span `tspan` with algorithm `alg`.
+
+The tolerance is real and free of AD values such as `ForwardDiff.Dual`s, as in
+OrdinaryDiffEqCore.
 """
 function get_abstol(u, tspan, alg; abstol = nothing)
     if alg isa FunctionMap
@@ -110,7 +113,7 @@ function get_abstol(u, tspan, alg; abstol = nothing)
         _abstol = real.(abstol)
     end
 
-    return _abstol
+    return SciMLBase.unitfulvalue.(_abstol)
 end
 
 """
@@ -118,6 +121,9 @@ end
 
 Return the relative tolerance for solving the differential equation problem with state
 variable `u` and time span `tspan` with algorithm `alg`.
+
+The tolerance is real and free of AD values such as `ForwardDiff.Dual`s, as in
+OrdinaryDiffEqCore.
 """
 function get_reltol(u, tspan, alg; reltol = nothing)
     if alg isa FunctionMap
@@ -135,7 +141,7 @@ function get_reltol(u, tspan, alg; reltol = nothing)
         _reltol = real.(reltol)
     end
 
-    return _reltol
+    return SciMLBase.unitfulvalue.(_reltol)
 end
 
 """

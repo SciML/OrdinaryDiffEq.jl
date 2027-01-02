@@ -199,6 +199,7 @@ end
 function ad_ii()
     is_APPVEYOR && return
     activate_ad_env()
+    @time @safetestset "Step Control of Tracked States Tests" include("AD/stepcontrol_tracked.jl")
     return @time @safetestset "Callback Lifecycle AD Tests" include("AD/exception_finalization.jl")
 end
 

@@ -144,7 +144,7 @@ end
 
 # The weak dependencies are loaded after the package-wide checks so that those
 # see DiffEqBase without extensions.
-import ChainRulesCore, DynamicQuantities, FlexUnits, ForwardDiff, GTPSA,
+import ChainRulesCore, ComponentArrays, DynamicQuantities, FlexUnits, ForwardDiff, GTPSA,
     GeneralizedGenerated, Measurements, MonteCarloMeasurements, ReverseDiff,
     SparseArrays, Tracker, Unitful
 using ExplicitImports
@@ -154,9 +154,12 @@ using ExplicitImports
 const EXTENSION_QUALIFIED_NONPUBLIC = Dict(
     (:DiffEqBaseChainRulesCoreExt, DiffEqBase) =>
         (:_solve_adjoint, :_solve_forward, :solve_up),
+    (:DiffEqBaseComponentArraysExt, DiffEqBase) => (:_with_names, :_without_names),
     (:DiffEqBaseDynamicQuantitiesExt, DiffEqBase) => (:UNITLESS_ABS2, :_rate_prototype),
     (:DiffEqBaseFlexUnitsExt, DiffEqBase) => (:UNITLESS_ABS2, :_rate_prototype),
-    (:DiffEqBaseForwardDiffExt, DiffEqBase) => (:NoRecompileArgumentError,),
+    (:DiffEqBaseForwardDiffExt, DiffEqBase) => (
+        :NoRecompileArgumentError, :_with_names, :_without_names,
+    ),
     (:DiffEqBaseForwardDiffExt, ForwardDiff) => (:Dual, :Partials, :Tag, :partials, :value),
     # A check `from` a module also covers its submodules.
     (:DiffEqBaseGTPSAExt, Base) => (:FastMath, :sqrt_fast),
@@ -196,7 +199,7 @@ end
 
 @testset "Extension import ownership" begin
     @testset "$(nameof(pkg))" for pkg in (
-            ChainRulesCore, DynamicQuantities, FlexUnits, ForwardDiff, GTPSA,
+            ChainRulesCore, ComponentArrays, DynamicQuantities, FlexUnits, ForwardDiff, GTPSA,
             GeneralizedGenerated, Measurements, MonteCarloMeasurements, ReverseDiff,
             SparseArrays, Tracker, Unitful,
         )

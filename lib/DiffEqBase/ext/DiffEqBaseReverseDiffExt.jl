@@ -5,6 +5,14 @@ import SciMLBase
 import ReverseDiff
 import DiffEqBase.ArrayInterface
 
+# Error estimates and step sizes are computed from values, also for tracked time: step
+# sizes are not differentiated
+@inline DiffEqBase.stepcontrol_value(x::ReverseDiff.TrackedReal, t) = ReverseDiff.value(x)
+@inline DiffEqBase.stepcontrol_value(x::ReverseDiff.TrackedArray, t) = ReverseDiff.value(x)
+@inline function DiffEqBase.stepcontrol_value(x::AbstractArray{<:ReverseDiff.TrackedReal}, t)
+    return map(ReverseDiff.value, x)
+end
+
 # Support adaptive with non-tracked time
 @inline function DiffEqBase.ODE_DEFAULT_NORM(u::ReverseDiff.TrackedArray, t)
     return sqrt(sum(abs2, SciMLBase.value(u)) / length(u))

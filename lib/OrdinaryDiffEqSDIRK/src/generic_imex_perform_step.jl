@@ -1777,7 +1777,7 @@ end
             cc = 7 / 12
             r = cc * dt^2
             tmp_est = r * integrator.opts.internalnorm.(
-                (u - uprev) / dt1 - (uprev - uprev2) / dt2, t
+                stepcontrol_value((u - uprev) / dt1 - (uprev - uprev2) / dt2, t), t
             )
             atmp = calculate_residuals(
                 tmp_est, uprev, u, integrator.opts.abstol,
