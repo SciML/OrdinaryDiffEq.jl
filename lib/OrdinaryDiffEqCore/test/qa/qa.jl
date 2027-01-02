@@ -6,7 +6,8 @@ const UNANALYZABLE = (OrdinaryDiffEqCore.Predictor,)
 
 @static if VERSION >= v"1.11.0-DEV.469"
     for name in (
-            :AbstractNLSolverCache, :AutoSwitchCache, :DefaultCache,
+            :AbstractNLSolverCache, :AutoSwitchCache, :autoswitch_policy_cache,
+            :reinit_autoswitch_policy!, :DefaultCache,
             :handle_callback_modifiers!, :isdiscretecache,
             :resolve_stage_step_limiters, :trivial_limiter!,
         )

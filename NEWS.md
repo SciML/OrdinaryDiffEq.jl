@@ -1,5 +1,7 @@
 # Numerical updates
 
+`DefaultODEAlgorithm` supports the experimental opt-in `experimental_native_fallback` automatic-switching policy. The existing default behavior is unchanged. `OrdinaryDiffEqCore` provides per-integrator policy creation and reset hooks for solver sublibraries.
+
 ABM32, ABM43, and ABM54 use their Adams–Bashforth predictors in steady steps; their numerical results change.
 
 # OrdinaryDiffEq.jl v7 / DifferentialEquations.jl v8 Breaking Changes

@@ -6,11 +6,11 @@ function AutoSwitch(
         maxstiffstep = 10, maxnonstiffstep = 3,
         nonstifftol = 9 // 10, stifftol = 9 // 10, dtfac = 2,
         stiffalgfirst = false,
-        switch_max = 5
+        switch_max = 5, policy = nothing
     )
     return AutoSwitch(
         nonstiffalg, stiffalg, maxstiffstep, maxnonstiffstep,
-        promote(nonstifftol, stifftol)..., dtfac, stiffalgfirst, switch_max
+        promote(nonstifftol, stifftol)..., dtfac, stiffalgfirst, switch_max, policy
     )
 end
 
@@ -51,6 +51,25 @@ default-solver sublibrary; the generic method is only a stub.
 """
 function default_autoswitch end
 
+"""
+    autoswitch_policy_cache(policy)
+
+Construct the policy state associated with one automatic-switching integrator.
+Solver sublibraries may extend this function for an immutable policy configuration.
+Return a fresh state for each integrator; do not share mutable state between solves.
+The native policy (`nothing`) requires no additional state.
+"""
+autoswitch_policy_cache(::Nothing) = nothing
+
+"""
+    reinit_autoswitch_policy!(state)
+
+Reset the per-integrator automatic-switching policy state to its initial state
+when the integrator's algorithm cache is reinitialized. Implementations must
+reset the state in place, leave other integrators untouched, and return `nothing`.
+"""
+reinit_autoswitch_policy!(::Nothing) = nothing
+
 reinit_choice_function!(alg) = nothing
 function reinit_choice_function!(alg::CompositeAlgorithm)
     AS = alg.choice_function
@@ -59,6 +78,7 @@ function reinit_choice_function!(alg::CompositeAlgorithm)
     AS.successive_switches = 0
     AS.is_stiffalg = AS.stiffalgfirst
     AS.current = 0
+    reinit_autoswitch_policy!(AS.policy)
     return nothing
 end
 

@@ -640,7 +640,7 @@ Base.@constprop :aggressive function _ode_init(
                 auto.stifftol,
                 auto.dtfac,
                 auto.stiffalgfirst,
-                auto.switch_max, 0
+                auto.switch_max, 0, autoswitch_policy_cache(auto.policy)
             )
         )
     else

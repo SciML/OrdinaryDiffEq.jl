@@ -8,10 +8,11 @@ using OrdinaryDiffEqRosenbrock: Rosenbrock23, Rodas5P
 using OrdinaryDiffEqBDF: FBDF, DFBDF
 
 import OrdinaryDiffEqCore: is_mass_matrix_alg, default_autoswitch, isdefaultalg,
-    _is_identity_massmatrix
+    _is_identity_massmatrix, autoswitch_policy_cache, reinit_autoswitch_policy!
 import ADTypes: AutoFiniteDiff
 import DiffEqBase
 import LinearSolve
+using LinearAlgebra: opnorm
 using EnumX: EnumX
 
 import SciMLBase
@@ -33,6 +34,7 @@ using Reexport: Reexport, @reexport
 using SciMLBase: SciMLBase
 
 include("default_alg.jl")
+include("autoswitch_policy.jl")
 
 function _lorenz!(du, u, p, t)
     du[1] = 10.0(u[2] - u[1])

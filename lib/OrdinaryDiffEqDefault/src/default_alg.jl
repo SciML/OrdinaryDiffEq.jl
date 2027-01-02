@@ -31,7 +31,8 @@ callbacks_exists(integrator) = !isempty(integrator.opts.callbacks)
 current_nonstiff(current) = ifelse(current <= NUM_NONSTIFF, current, current - NUM_STIFF)
 
 """
-    DefaultODEAlgorithm(; lazy = Val{true}(), stiffalgfirst = false, kwargs...)
+    DefaultODEAlgorithm(; lazy = Val{true}(), stiffalgfirst = false,
+        experimental_native_fallback = false, kwargs...)
 
 Construct the automatic default ODE algorithm used when `solve` is called without
 an explicit algorithm for an ODE problem.
@@ -45,6 +46,12 @@ systems.
 
   - `lazy`: controls lazy tableau construction for `Vern7`.
   - `stiffalgfirst`: start on the stiff solver branch when `true`.
+  - `experimental_native_fallback`: opt in to the experimental persistence,
+    work-score, and bounded Jacobian-recovery switch policy. Currently restricted
+    to identity-mass-matrix ODEs with a `Vector{Float64}` state, Float64 time and
+    tolerance, more than 50 states, and an explicit start. Unsupported inputs
+    retain native automatic switching. This is experimental and may regress on
+    some problems; the default remains unchanged.
   - `kwargs...`: forwarded to the stiff solver constructors.
 
 # Examples
@@ -62,13 +69,17 @@ prob = ODEProblem(f!, [1.0], (0.0, 1.0))
 sol = solve(prob, DefaultODEAlgorithm(); reltol = 1.0e-6, abstol = 1.0e-8)
 ```
 """
-function DefaultODEAlgorithm(; lazy = Val{true}(), stiffalgfirst = false, kwargs...)
+function DefaultODEAlgorithm(;
+        lazy = Val{true}(), stiffalgfirst = false, experimental_native_fallback::Bool = false,
+        kwargs...
+    )
     nonstiff = (Tsit5(), Vern7(; lazy))
     stiff = (
         Rosenbrock23(; kwargs...), Rodas5P(; kwargs...), FBDF(; kwargs...),
         FBDF(; linsolve = LinearSolve.KrylovJL_GMRES(), kwargs...),
     )
-    return AutoAlgSwitch(nonstiff, stiff; stiffalgfirst)
+    policy = experimental_native_fallback ? NativeFallbackPolicy() : nothing
+    return AutoAlgSwitch(nonstiff, stiff; stiffalgfirst, policy)
 end
 
 function isdefaultalg(
@@ -167,7 +178,7 @@ function stiffchoice(reltol, len, mass_matrix)
     return Int(x)
 end
 
-function default_autoswitch(AS::AutoSwitchCache, integrator)
+function _native_default_autoswitch(AS::AutoSwitchCache, integrator)
     len = length(integrator.u)
     reltol = integrator.opts.reltol
 
@@ -210,6 +221,8 @@ function default_autoswitch(AS::AutoSwitchCache, integrator)
     end
     return AS.current
 end
+
+default_autoswitch(AS::AutoSwitchCache, integrator) = _native_default_autoswitch(AS, integrator)
 
 # hack for the default alg
 function is_mass_matrix_alg(

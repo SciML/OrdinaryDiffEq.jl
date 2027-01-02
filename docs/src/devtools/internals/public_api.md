@@ -156,6 +156,8 @@ OrdinaryDiffEqCore.CompositeCache
 OrdinaryDiffEqCore.AutoSwitchCache
 OrdinaryDiffEqCore.isautoswitch
 OrdinaryDiffEqCore.default_autoswitch
+OrdinaryDiffEqCore.autoswitch_policy_cache
+OrdinaryDiffEqCore.reinit_autoswitch_policy!
 OrdinaryDiffEqCore.unwrap_alg
 OrdinaryDiffEqCore._current_alg
 OrdinaryDiffEqCore.isdefaultalg

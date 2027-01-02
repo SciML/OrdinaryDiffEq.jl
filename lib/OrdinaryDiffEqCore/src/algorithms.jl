@@ -443,7 +443,7 @@ counts consecutive stiff/nonstiff step diagnostics (`count`,
 currently active (`is_stiffalg`, `current`). Called on the integrator to return
 the index of the algorithm to use for the next step.
 """
-mutable struct AutoSwitchCache{nAlg, sAlg, tolType, T}
+mutable struct AutoSwitchCache{nAlg, sAlg, tolType, T, P}
     count::Int
     successive_switches::Int
     nonstiffalg::nAlg
@@ -457,6 +457,7 @@ mutable struct AutoSwitchCache{nAlg, sAlg, tolType, T}
     stiffalgfirst::Bool
     switch_max::Int
     current::Int
+    policy::P
     function AutoSwitchCache(
             count::Int,
             successive_switches::Int,
@@ -470,9 +471,10 @@ mutable struct AutoSwitchCache{nAlg, sAlg, tolType, T}
             dtfac::T,
             stiffalgfirst::Bool,
             switch_max::Int,
-            current::Int = 0
-        ) where {nAlg, sAlg, tolType, T}
-        return new{nAlg, sAlg, tolType, T}(
+            current::Int,
+            policy::P
+        ) where {nAlg, sAlg, tolType, T, P}
+        return new{nAlg, sAlg, tolType, T, P}(
             count,
             successive_switches,
             nonstiffalg,
@@ -485,9 +487,23 @@ mutable struct AutoSwitchCache{nAlg, sAlg, tolType, T}
             dtfac,
             stiffalgfirst,
             switch_max,
-            current
+            current,
+            policy
         )
     end
+end
+
+# Preserve the existing positional constructor for callers without a policy.
+function AutoSwitchCache(
+        count, successive_switches, nonstiffalg, stiffalg, is_stiffalg,
+        maxstiffstep, maxnonstiffstep, nonstifftol, stifftol, dtfac,
+        stiffalgfirst, switch_max, current = 0
+    )
+    return AutoSwitchCache(
+        count, successive_switches, nonstiffalg, stiffalg, is_stiffalg,
+        maxstiffstep, maxnonstiffstep, nonstifftol, stifftol, dtfac,
+        stiffalgfirst, switch_max, current, nothing
+    )
 end
 
 """
@@ -511,10 +527,12 @@ without requiring the user to know the problem's stiffness characteristics a pri
   - `dtfac`: Factor for step size adjustment during switches (default: 2.0)
   - `stiffalgfirst`: Whether to start with the stiff algorithm (default: false)
   - `switch_max`: Maximum number of algorithm switches allowed (default: 10)
+  - `policy`: Optional immutable configuration for a solver sublibrary's switching policy (default: `nothing`).
+    The sublibrary implements [`autoswitch_policy_cache`](@ref) and [`reinit_autoswitch_policy!`](@ref).
 
 The switching decision is based on step size rejections and stability estimates.
 """
-struct AutoSwitch{nAlg, sAlg, tolType, T}
+struct AutoSwitch{nAlg, sAlg, tolType, T, P}
     nonstiffalg::nAlg
     stiffalg::sAlg
     maxstiffstep::Int
@@ -524,4 +542,15 @@ struct AutoSwitch{nAlg, sAlg, tolType, T}
     dtfac::T
     stiffalgfirst::Bool
     switch_max::Int
+    policy::P
+end
+
+function AutoSwitch(
+        nonstiffalg, stiffalg, maxstiffstep, maxnonstiffstep, nonstifftol,
+        stifftol, dtfac, stiffalgfirst, switch_max
+    )
+    return AutoSwitch(
+        nonstiffalg, stiffalg, maxstiffstep, maxnonstiffstep, nonstifftol,
+        stifftol, dtfac, stiffalgfirst, switch_max, nothing
+    )
 end
