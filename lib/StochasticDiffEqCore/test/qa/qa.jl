@@ -34,9 +34,7 @@ const DIFFEQBASE_INTERNAL = (Symbol("@.."),)
 
 # Non-public names from other upstream packages.
 const JUMPPROCESSES_INTERNAL = (:reset_jump_problem!, :resetted_jump_problem)
-const DIFFEQNOISEPROCESS_INTERNAL = (
-    :resize_stack!, :WHITE_NOISE_DIST, :INPLACE_WHITE_NOISE_DIST,
-)
+const DIFFEQNOISEPROCESS_INTERNAL = (:resize_stack!,)
 const FORWARDDIFF_INTERNAL = (:Tag, :pickchunksize)
 const BASE_INTERNAL = (Symbol("@pure"),)
 

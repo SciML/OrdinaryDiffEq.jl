@@ -168,20 +168,46 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
     end
 
     @time @safetestset "SimplifiedEM rejects CorrelatedWienerProcess (#5447)" begin
-        using StochasticDiffEqLowOrder, DiffEqNoiseProcess, SciMLBase, Test
+        using StochasticDiffEqLowOrder, DiffEqNoiseProcess, LinearAlgebra, SciMLBase, Test
 
         Γ = [4.0 1.5; 1.5 1.0]
         f!(du, u, p, t) = fill!(du, 0.0)
         g!(du, u, p, t) = fill!(du, 1.0)
+        f_oop(u, p, t) = zeros(length(u))
+        g_oop(u, p, t) = ones(length(u))
 
         W_corr = CorrelatedWienerProcess!(Γ, 0.0, zeros(2), zeros(2))
         prob_corr = SDEProblem(f!, g!, zeros(2), (0.0, 1.0); noise = W_corr)
         @test_throws ErrorException solve(prob_corr, SimplifiedEM(); dt = 0.05, adaptive = false)
         @test SciMLBase.successful_retcode(solve(prob_corr, EM(); dt = 0.05, adaptive = false))
 
+        # Wrapped correlated noise is also rejected
+        W_wrapped_corr = NoiseWrapper(CorrelatedWienerProcess(Γ, 0.0, zeros(2)))
+        prob_wrapped_corr = SDEProblem(f_oop, g_oop, zeros(2), (0.0, 1.0); noise = W_wrapped_corr)
+        @test_throws ErrorException solve(prob_wrapped_corr, SimplifiedEM(); dt = 0.05, adaptive = false)
+
+        # Standard Wiener, RealWienerProcess(!), identity covariance, and custom Gaussian are accepted
         W_std = WienerProcess!(0.0, zeros(2), zeros(2))
         prob_std = SDEProblem(f!, g!, zeros(2), (0.0, 1.0); noise = W_std)
         @test SciMLBase.successful_retcode(solve(prob_std, SimplifiedEM(); dt = 0.05, adaptive = false))
+
+        W_real_oop = RealWienerProcess(0.0, zeros(2))
+        prob_real_oop = SDEProblem(f_oop, g_oop, zeros(2), (0.0, 1.0); noise = W_real_oop)
+        @test SciMLBase.successful_retcode(solve(prob_real_oop, SimplifiedEM(); dt = 0.05, adaptive = false))
+
+        W_real_iip = RealWienerProcess!(0.0, zeros(2), zeros(2))
+        prob_real_iip = SDEProblem(f!, g!, zeros(2), (0.0, 1.0); noise = W_real_iip)
+        @test SciMLBase.successful_retcode(solve(prob_real_iip, SimplifiedEM(); dt = 0.05, adaptive = false))
+
+        W_ident = CorrelatedWienerProcess(1.0 * I(2), 0.0, zeros(2))
+        prob_ident = SDEProblem(f_oop, g_oop, zeros(2), (0.0, 1.0); noise = W_ident)
+        @test SciMLBase.successful_retcode(solve(prob_ident, SimplifiedEM(); dt = 0.05, adaptive = false))
+
+        custom_dist(dW, W, dt, u, p, t, rng) = sqrt(abs(dt)) * randn(rng)
+        custom_bridge(W, W0, Wh, q, h, u, p, t, rng) = q * (Wh - W0) + sqrt((1 - q) * q * abs(h)) * randn(rng)
+        W_custom = NoiseProcess{false}(0.0, 0.0, nothing, custom_dist, custom_bridge)
+        prob_custom = SDEProblem((u, p, t) -> 0.0, (u, p, t) -> 1.0, 0.0, (0.0, 1.0); noise = W_custom)
+        @test SciMLBase.successful_retcode(solve(prob_custom, SimplifiedEM(); dt = 0.05, adaptive = false))
     end
 end
 

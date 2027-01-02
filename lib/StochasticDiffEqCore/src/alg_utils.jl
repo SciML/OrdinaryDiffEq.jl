@@ -241,20 +241,25 @@ alg_compatible(prob, alg::StochasticDiffEqAlgorithm) = false
     is_standard_wiener_noise(prob::SciMLBase.AbstractSDEProblem) -> Bool
 
 Whether `prob.noise` represents independent standard Wiener increments (`nothing`, or a
-`NoiseProcess` without custom `covariance` using `WHITE_NOISE_DIST` /
-`INPLACE_WHITE_NOISE_DIST`, or a `SimpleNoiseProcess` / wrapper without `covariance`).
+noise process with `covariance === nothing` or identity covariance, recursively checking
+wrapped `:source` processes).
 Weak schemes that substitute discrete two- or three-point increments assume independent
-standard normal increments and are incompatible with correlated or non-Wiener processes.
+standard normal increments and are incompatible with correlated noise processes.
 """
 function is_standard_wiener_noise(prob::SciMLBase.AbstractSDEProblem)
-    noise = prob.noise
+    return _is_standard_wiener_noise(prob.noise)
+end
+
+function _is_standard_wiener_noise(noise)
     noise === nothing && return true
-    if noise isa NoiseProcess
-        noise.covariance === nothing || return false
-        return noise.dist === DiffEqNoiseProcess.WHITE_NOISE_DIST ||
-            noise.dist === DiffEqNoiseProcess.INPLACE_WHITE_NOISE_DIST
+    if hasproperty(noise, :covariance)
+        cov = noise.covariance
+        if cov !== nothing && !(cov isa Union{AbstractMatrix, LinearAlgebra.UniformScaling} && isone(cov))
+            return false
+        end
     end
-    return !hasproperty(noise, :covariance) || noise.covariance === nothing
+    hasproperty(noise, :source) && return _is_standard_wiener_noise(noise.source)
+    return true
 end
 
 function alg_compatible(
