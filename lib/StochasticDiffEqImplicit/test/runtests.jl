@@ -178,7 +178,8 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
         using ADTypes: AutoFiniteDiff
         using LinearSolve: KrylovJL_GMRES
         using OrdinaryDiffEqCore: get_EEst
-        using SciMLBase: SplitSDEFunction, SplitSDEProblem, init, solve, step!, successful_retcode
+        using SciMLBase: SDEFunction, SplitSDEFunction, SplitSDEProblem, init, solve, step!,
+            successful_retcode
         using StochasticDiffEqImplicit
         using Test
 
@@ -200,13 +201,14 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
         end
 
         oop = SplitSDEFunction{false}(f1, f2, g; jac)
-        iip = SplitSDEFunction{true}(f1!, f2!, g!; jac = jac!)
+        f1_with_jac = SDEFunction{true}(f1!, g!; jac = jac!)
+        iip = SplitSDEFunction{true}(f1_with_jac, f2!, g!)
         for Alg in (ISSEM, ISSEulerHeun, ImplicitEM, ImplicitRKMil)
             check(oop, Alg())
             check(iip, Alg(autodiff = AutoFiniteDiff()))
         end
 
-        matfree = SplitSDEFunction{true}(f1!, f2!, g!; jvp = jvp!)
+        matfree = SplitSDEFunction{true}(SDEFunction{true}(f1!, g!; jvp = jvp!), f2!, g!)
         check(matfree, ImplicitEM(linsolve = KrylovJL_GMRES(), autodiff = AutoFiniteDiff()))
 
         function check_estimate(f, alg)
@@ -233,7 +235,7 @@ if TEST_GROUP == "ALL" || TEST_GROUP == "Core"
 
         @testset "In-place f2 with a zeroed destination" begin
             f2_add!(du, u, p, t) = (du[2] -= 5 * u[2]; nothing)
-            partial = SplitSDEFunction{true}(f1!, f2_add!, g!; jac = jac!)
+            partial = SplitSDEFunction{true}(f1_with_jac, f2_add!, g!)
             for Alg in (ISSEM, ImplicitEM)
                 check_estimate(partial, Alg(autodiff = AutoFiniteDiff()))
             end
