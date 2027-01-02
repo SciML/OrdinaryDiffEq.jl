@@ -77,18 +77,17 @@ function firk_step_reject_controller!(
     (; discontinuity_detection) = controller.basic
     (; dt, success_iter) = integrator
     (; num_stages, step, iter, hist_iter) = cache
-    integrator.dt = success_iter == 0 ? 0.1 * dt : dt / ccache.qold
+    # The search scans the rejected step, so it runs before `dt` shrinks.
+    disco_dt = discontinuity_detection ? set_discontinuity(integrator) : zero(dt)
+    if disco_dt > zero(dt)
+        integrator.dt = disco_dt
+    else
+        integrator.dt = success_iter == 0 ? 0.1 * dt : dt / ccache.qold
+    end
     cache.step = step + 1
     hist_iter = hist_iter * 0.8 + iter * 0.2
     cache.hist_iter = hist_iter
     min_stages = (alg.min_order - 1) ÷ 4 * 2 + 1
-
-    if (discontinuity_detection)
-        disco_dt = set_discontinuity(integrator)
-        if disco_dt > zero(dt)
-            integrator.dt = disco_dt
-        end
-    end
 
     return if (step > 10)
         if (
