@@ -1,15 +1,36 @@
+const BuiltinEEstController = Union{
+    OrdinaryDiffEqCore.IController,
+    OrdinaryDiffEqCore.PIController,
+    OrdinaryDiffEqCore.PIDController,
+    OrdinaryDiffEqCore.PredictiveController,
+}
+
+@inline function uses_solver_eest(controller_cache)
+    return hasfield(typeof(controller_cache), :controller) &&
+        getfield(controller_cache, :controller) isa BuiltinEEstController
+end
+
 function check_ri5_adaptive_noise(integrator)
+    integrator.opts.adaptive || return nothing
+    !(integrator.W.dW isa Number) && !is_diagonal_noise(integrator.sol.prob) &&
+        length(integrator.W.dW) > 1 || return nothing
+    uses_solver_eest(integrator.controller_cache) || return nothing
     alg = integrator.alg
     if alg isa StochasticCompositeAlgorithm
         alg = alg.algs[integrator.cache.current]
     end
     if alg isa RI5
-        throw(ArgumentError(lazy"RI5 requires adaptive = false for non-diagonal noise with more than one Wiener channel."))
+        throw(
+            ArgumentError(
+                lazy"RI5 does not provide a solver error estimate for non-diagonal noise with more than one Wiener channel; built-in controllers require adaptive = false and an explicit dt."
+            )
+        )
     end
     return nothing
 end
 
 @muladd function perform_step!(integrator, cache::DRI1ConstantCache)
+    check_ri5_adaptive_noise(integrator)
     (;
         a021, a031, a032, a121, a131, b021, b031, b121, b131, b221, b222, b223, b231,
         b232, b233, α1, α2, α3, c02, c03, c12, c13, beta11, beta12, beta13, beta22,
@@ -176,14 +197,13 @@ end
             integrator.opts.reltol, integrator.opts.internalnorm, t
         )
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(resids, t))
-    elseif integrator.opts.adaptive && m > 1
-        check_ri5_adaptive_noise(integrator)
     end
 
     integrator.u = u
 end
 
 @muladd function perform_step!(integrator, cache::DRI1Cache)
+    check_ri5_adaptive_noise(integrator)
     (; t, dt, uprev, u, W, p, f) = integrator
     (;
         _dW, _dZ, chi1, tab, g1, g2, g3, k1, k2, k3, H02, H03, H12,
@@ -345,8 +365,6 @@ end
         )
 
         OrdinaryDiffEqCore.set_EEst!(integrator, integrator.opts.internalnorm(resids, t))
-    elseif integrator.opts.adaptive && m > 1
-        check_ri5_adaptive_noise(integrator)
     end
 end
 

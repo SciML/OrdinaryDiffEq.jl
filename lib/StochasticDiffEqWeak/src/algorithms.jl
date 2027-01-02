@@ -123,7 +123,7 @@ Another variant in the RI family of weak order 2.0 methods.
   - **Strong Order**: Not optimized for strong convergence
   - **Weak Order**: 2.0
   - **Deterministic Order**: 3.0 (when noise = 0)
-  - **Time stepping**: Adaptive
+  - **Time stepping**: Adaptive (with non-diagonal noise and more than one Wiener channel, built-in controllers require `adaptive = false` and an explicit `dt`)
   - **Noise types**: All forms (diagonal, non-diagonal, non-commuting, scalar additive)
   - **SDE interpretation**: Itô
 
