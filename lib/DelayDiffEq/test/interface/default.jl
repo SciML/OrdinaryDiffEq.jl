@@ -34,12 +34,11 @@ stiff_probs = (
     DDEProblem(stiff_dde!, [stiff_exact(0.0)], (p, t) -> [stiff_exact(t)], (0.0, 5.0); constant_lags = [1.0]),
 )
 @testset "Switch to $stiffalg, iip = $(isinplace(prob))" for prob in stiff_probs,
-        (reltol, stiffalg) in (
-            (1.0e-3, OrdinaryDiffEqDefault.DefaultSolverChoice.Rosenbrock23),
-            (1.0e-8, OrdinaryDiffEqDefault.DefaultSolverChoice.Rodas5P),
+        (abstol, reltol, stiffalg) in (
+            (1.0e-6, 1.0e-3, OrdinaryDiffEqDefault.DefaultSolverChoice.Rosenbrock23),
+            (1.0e-7, 1.0e-8, OrdinaryDiffEqDefault.DefaultSolverChoice.Rodas5P),
         )
 
-    abstol = 1.0e-6
     sol = solve(prob; reltol, abstol)
     @test sol.retcode == ReturnCode.Success
     @test sol.t[end] == 5.0
