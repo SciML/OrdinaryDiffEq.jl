@@ -68,6 +68,9 @@ function initialize!(
             Rosenbrock32Cache,
         }
     )
+    if cache isa Rosenbrock32Cache
+        cache.dense_dt = zero(cache.dense_dt)
+    end
     integrator.kshortsize = 2
     resize!(integrator.k, integrator.kshortsize)
     integrator.k[1] = cache.dense₁
@@ -83,6 +86,9 @@ function initialize!(
             Rosenbrock32ConstantCache,
         }
     )
+    if cache isa Rosenbrock32ConstantCache
+        cache.dense_dt = zero(cache.dense_dt)
+    end
     integrator.kshortsize = 2
     integrator.k = typeof(integrator.k)(undef, integrator.kshortsize)
     integrator.fsalfirst = integrator.f(integrator.uprev, integrator.p, integrator.t)
@@ -311,6 +317,8 @@ end
     # The dense weights satisfy 2d*c₁ + c₂ = Θ².
     @.. cache.dense₁ = k₁ + 2d * _rosenbrock32_rate_correction(k₁, k₂, k₃)
     @.. cache.dense₂ = k₂ + _rosenbrock32_rate_correction(k₁, k₂, k₃)
+    cache.dense_t = t
+    cache.dense_dt = dt
     integrator.k[1] = cache.dense₁
     integrator.k[2] = cache.dense₂
     return nothing
@@ -504,8 +512,12 @@ end
         end
     end
 
-    integrator.k[1] = @.. k₁ + 2d * _rosenbrock32_rate_correction(k₁, k₂, k₃)
-    integrator.k[2] = @.. k₂ + _rosenbrock32_rate_correction(k₁, k₂, k₃)
+    cache.dense₁ = @.. k₁ + 2d * _rosenbrock32_rate_correction(k₁, k₂, k₃)
+    cache.dense₂ = @.. k₂ + _rosenbrock32_rate_correction(k₁, k₂, k₃)
+    cache.dense_t = t
+    cache.dense_dt = dt
+    integrator.k[1] = cache.dense₁
+    integrator.k[2] = cache.dense₂
     integrator.u = u
     return nothing
 end

@@ -166,3 +166,48 @@ end
         @test all(isone, truncated(truncated.t[end] / 2, Val{1}))
     end
 end
+
+@testset "Rosenbrock32 preserves the polynomial when a callback truncates a step" begin
+    e = eps(Float32)
+    rate(t) = e * (1.0f0 - 0.04f0 * t)
+    f(u, p, t) = [rate(t)]
+    f!(du, u, p, t) = (fill!(du, rate(t)); nothing)
+
+    for rhs in (f, f!), dt in (1.0f0, -1.0f0)
+        u0 = Float32[1]
+        prob = ODEProblem(rhs, u0, (0.0f0, dt))
+        full = solve(prob, Rosenbrock32(); dt, adaptive = false, dense = true)
+        event_time = 0.51f0 * dt
+        midpoint = event_time / 2
+        slope = Ref(NaN32)
+        function affect!(i)
+            slope[] = i(midpoint, Val{1}; idxs = 1) / e
+            if slope[] > 1.5f0
+                terminate!(i)
+            else
+                SciMLBase.derivative_discontinuity!(i, false)
+            end
+        end
+        callback = ContinuousCallback((u, t, i) -> (t - event_time) / dt, affect!)
+        sol = solve(prob, Rosenbrock32(); dt, adaptive = false, dense = true, callback)
+        @test slope[] ≈ rate(midpoint) / e atol = 0.02f0
+        @test sol.retcode == SciMLBase.ReturnCode.Success
+        @test sol.t[end] == dt
+
+        # Force post-affect reevaluation as well and keep both sides of a state jump.
+        function jump!(i)
+            i.u[1] += 1.0f0
+            return nothing
+        end
+        jump = ContinuousCallback((u, t, i) -> (t - event_time) / dt, jump!)
+        jumped = solve(prob, Rosenbrock32(); dt, adaptive = false, dense = true, callback = jump)
+        @test jumped.retcode == SciMLBase.ReturnCode.Success
+        @test jumped(event_time; continuity = :left) == full(event_time)
+        @test jumped(event_time; continuity = :right) == full(event_time) .+ 1.0f0
+        @test jumped(midpoint) == full(midpoint)
+        @test jumped(midpoint, Val{1}; idxs = 1) ≈ full(midpoint, Val{1}; idxs = 1) rtol = 8eps(Float32)
+        buffer = similar(u0)
+        jumped(buffer, midpoint, Val{1}; idxs = [1])
+        @test buffer ≈ full(midpoint, Val{1}) rtol = 8eps(Float32)
+    end
+end

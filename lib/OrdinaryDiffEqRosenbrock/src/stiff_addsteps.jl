@@ -1,3 +1,19 @@
+function _restrict_rosenbrock32_dense!(k, cache, dt, d)
+    (; dense₁, dense₂, dense_dt) = cache
+    if dt == dense_dt
+        k[1] = dense₁
+        k[2] = dense₂
+    else
+        # Restrict the original quadratic to the new interval, even when the
+        # right endpoint rounded or a callback has changed the state.
+        α = dt / dense_dt
+        scale = (one(α) - α) / (1 - 2d)
+        k[1] = @.. dense₁ + (2d * scale) * (dense₁ - dense₂)
+        k[2] = @.. dense₂ + scale * (dense₁ - dense₂)
+    end
+    return nothing
+end
+
 @inline function _rosenbrock32_rebuilt_rate(uprev, u, dt, rate)
     return iszero(dt) || muladd(dt, rate, uprev) == u ? rate : (u - uprev) / dt
 end
@@ -11,6 +27,10 @@ function _ode_addsteps!(
         always_calc_begin = false, allow_calc_end = true,
         force_calc_end = false
     )
+    if cache isa Rosenbrock32ConstantCache && always_calc_begin && length(k) >= 2 &&
+            t == cache.dense_t && !iszero(cache.dense_dt)
+        return _restrict_rosenbrock32_dense!(k, cache, dt, cache.d)
+    end
     if length(k) < 2 || always_calc_begin
         if cache isa Rosenbrock32ConstantCache && iszero(dt)
             rate = f(uprev, p, t)
@@ -69,6 +89,9 @@ function _ode_addsteps!(
         k, t, uprev, u, dt, f, p, cache::Rosenbrock32Cache,
         always_calc_begin = false, allow_calc_end = true, force_calc_end = false
     )
+    if always_calc_begin && length(k) >= 2 && t == cache.dense_t && !iszero(cache.dense_dt)
+        return _restrict_rosenbrock32_dense!(k, cache, dt, cache.tab.d)
+    end
     if length(k) < 2 || always_calc_begin
         (; du1, du2, tab) = cache
         f(du1, uprev, p, t)
