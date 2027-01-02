@@ -26,6 +26,14 @@ import ODEProblemLibrary: prob_ode_linear, prob_ode_2Dlinear, prob_ode_bigfloat2
     @test only(hidden) == 30
 end
 
+@testset "ArrayFuse iteration" begin
+    visible = Float32[2, -4]
+    hidden = Float32[3, 5]
+    fused = OrdinaryDiffEqLowStorageRK.ArrayFuse(visible, hidden, (0.5, 2.0, 3.0))
+    @test collect(fused) == Float32[2, -4]
+    @test eltype(fused) === Float32
+end
+
 testTol = 0.25
 
 f = (u, p, t) -> cos(t)

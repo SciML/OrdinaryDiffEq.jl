@@ -153,7 +153,10 @@ SciMLOperators for matrix-free Jacobian and linear-solver integrations.
 Modules = [SciMLOperators]
 Public = true
 Private = false
-Filter = x -> x === SciMLOperators.AbstractSciMLOperator
+Filter = x -> x in [
+    SciMLOperators.AbstractSciMLOperator,
+    SciMLOperators.update_coefficients,
+]
 ```
 
 ## Default algorithm

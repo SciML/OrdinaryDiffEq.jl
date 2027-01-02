@@ -24,8 +24,9 @@ function precsr(A, p)
 end
 
 function precslr(A, p)
-    Pr = lu(convert(AbstractMatrix, A), check = false)
-    return Pr, Pr
+    # For A = Q*R, the two-sided preconditioned operator Q' * A / R is the identity.
+    F = qr(convert(AbstractMatrix, A))
+    return F.Q, UpperTriangular(F.R)
 end
 
 sol = @test_nowarn solve(prob, TRBDF2(autodiff = AutoFiniteDiff()));
