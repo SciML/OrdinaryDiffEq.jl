@@ -9,12 +9,12 @@ import OrdinaryDiffEqCore: default_controller, IController,
     alg_can_repeat_jac,
     get_fsalfirstlast, increment_nf!, set_EEst!,
     generic_solver_docstring, _fixup_ad,
-    get_W, isnewton
+    get_W, get_W_γdt, isnewton
 
 import SciMLBase: alg_order, _unwrap_val, _reshape, _vec
 import DiffEqBase: calculate_residuals, calculate_residuals!, initialize!
 
-import OrdinaryDiffEqDifferentiation: dolinsolve, update_W!
+import OrdinaryDiffEqDifferentiation: dolinsolve
 import OrdinaryDiffEqNonlinearSolve: NLNewton, nlsolve!, build_nlsolver,
     markfirststage!, du_alias_or_new
 

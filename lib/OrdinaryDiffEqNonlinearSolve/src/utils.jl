@@ -138,8 +138,34 @@ get_new_W!(nlcache::NonlinearSolveCache)::Bool = nlcache.new_W
 get_W(nlsolver::AbstractNLSolver) = get_W(nlsolver.cache)
 get_W(nlcache::Union{NLNewtonCache, NLNewtonConstantCache}) = nlcache.W
 
+function get_W_γdt(nlsolver::NLSolver{<:NLNewton})
+    cache = nlsolver.cache
+    if cache.dae_jacobians === nothing
+        W = cache.W
+        if W isa WOperator
+            return W.gamma
+        elseif cache isa NLNewtonCache && is_generic_W_operator(W)
+            return cache.W_active_γdt
+        end
+    end
+    return cache.W_γdt
+end
+
+is_generic_W_operator(W) = W isa AbstractSciMLOperator && !(W isa Union{WOperator, StaticWOperator})
+
 set_W_γdt!(nlsolver::AbstractNLSolver, W_γdt) = set_W_γdt!(nlsolver.cache, W_γdt)
-function set_W_γdt!(nlcache::Union{NLNewtonCache, NLNewtonConstantCache}, W_γdt)
+set_W_γdt!(nlsolver::NLSolver{<:NLNewton, true}, W_γdt, new_W::Bool) =
+    set_W_γdt!(nlsolver.cache, W_γdt, new_W)
+
+function set_W_γdt!(nlcache::NLNewtonCache, W_γdt, new_W::Bool = true)
+    if nlcache.dae_jacobians === nothing && is_generic_W_operator(nlcache.W)
+        nlcache.W_active_γdt = W_γdt
+    end
+    new_W && (nlcache.W_γdt = W_γdt)
+    return W_γdt
+end
+
+function set_W_γdt!(nlcache::NLNewtonConstantCache, W_γdt)
     nlcache.W_γdt = W_γdt
     return W_γdt
 end
@@ -1061,7 +1087,7 @@ function build_nlsolver(
 
             nlcache = NLNewtonCache(
                 ustep, tstep, k, atmp, dz, J, W, true,
-                true, true, tType(dt), du1, uf, jac_config,
+                true, true, tType(dt), dt * one(γ), du1, uf, jac_config,
                 linsolve, weight, invγdt, tType(nlalg.new_W_dt_cutoff), t,
                 dae_jacobians
             )

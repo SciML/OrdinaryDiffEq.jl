@@ -193,18 +193,34 @@ convergence estimate.
 function set_new_W! end
 """
     set_W_γdt!(nlsolver, W_γdt)
+    set_W_γdt!(nlsolver, W_γdt, new_W::Bool)
 
-Store the `γΔt` value at which the current `W` was formed and return it. A change
-in `γΔt` beyond [`get_new_W_γdt_cutoff`](@ref) triggers a `W` refactorization.
+Record the scale of the current `W` and return it. When `new_W` is omitted or
+true, also record the scale used to decide when to refresh `W` via
+[`get_new_W_γdt_cutoff`](@ref). Pass false when shifting a live operator while
+reusing the Newton linearization.
 """
 function set_W_γdt! end
+function set_W_γdt!(nlsolver, W_γdt, new_W::Bool)
+    new_W && set_W_γdt!(nlsolver, W_γdt)
+    return W_γdt
+end
 """
     get_W(nlsolver)
 
-Return the `W = M/(γΔt) - J` matrix (or its factorization) held by the nonlinear
+Return the Newton matrix `W`, its operator, or its factorization from the nonlinear
 solver's cache.
 """
 function get_W end
+"""
+    get_W_γdt(nlsolver)
+
+Return the scale of [`get_W(nlsolver)`](@ref get_W) for an `NLNewton` solver:
+`γΔt` for a DIRK stage, `γΔt/α` for a coefficient-multistep ODE method, or
+`α/(γΔt)` for a residual DAE. The scale follows the active operator shift or
+the shift used to form a reused factorization.
+"""
+function get_W_γdt end
 """
     isfirstcall(nlsolver) -> Bool
 
@@ -437,7 +453,7 @@ include("precompilation_setup.jl")
             :explicit_rk_docstring, :ExponentialAlgorithm, :FastConvergence, :finalize_step!, :gamma_default, :generic_solver_docstring,
             :get_current_adaptive_order, :get_current_alg_autodiff, :get_differential_vars, :get_EEst, :get_failfactor, :get_fsalfirstlast,
             :get_fresh_jacobian, :get_gamma, :get_new_W_γdt_cutoff, :get_qmax, :get_qmax_first_step, :get_qmin, :get_qsteady_max,
-            :get_qsteady_min, :get_W, :GLM, :hermite_interpolant, :IController,
+            :get_qsteady_min, :get_W, :get_W_γdt, :GLM, :hermite_interpolant, :IController,
             :ImplicitSecondOrderAlgorithm, :increment_accept!, :increment_nf!, :increment_reject!, :InterpolationData, :isautoswitch,
             :is_composite_algorithm, :isdefaultalg, :isdiscretecache, :isdtchangeable, :isfirstcall,
             :isfirststage, :isfsal, :isimplicit, :isJcurrent, :is_mass_matrix_alg, :ismultistep,

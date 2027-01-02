@@ -950,6 +950,11 @@ field is absent).
 """
 is_always_new(alg) = isdefined(alg, :always_new) ? alg.always_new : false
 
+@inline function uses_live_W(linsolve)
+    return linsolve === nothing || linsolve isa LinearSolve.LHLFactorization ||
+        !LinearSolve.needs_concrete_A(linsolve)
+end
+
 function calc_W!(
         W, integrator, nlsolver::Union{Nothing, AbstractNLSolver}, cache, dtgamma,
         repeat_step, newJW = nothing
@@ -1038,8 +1043,8 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
         new_W && _update_dae_lhl!(W, J, J_du, dae_cj(nlsolver, integrator), new_jac, f.jac_prototype)
     elseif W isa WOperator
         if isnewton(nlsolver)
-            # we will call `update_coefficients!` for u/p/t in NLNewton
-            update_coefficients!(W; gamma = dtgamma)
+            # Live solvers read the shift from W even when the Jacobian is reused.
+            (new_W || isdae || uses_live_W(alg.linsolve)) && update_coefficients!(W; gamma = dtgamma)
         else
             update_coefficients!(W, uprev, p, t; gamma = dtgamma)
         end
@@ -1059,7 +1064,10 @@ function _calc_W!(alg, integrator, W, nlsolver, cache, dtgamma, repeat_step, new
                 jacobian2W!(W._concrete_form, mass_matrix, dtgamma, J)
         end
     elseif W isa AbstractSciMLOperator && !(W isa StaticWOperator)
-        update_coefficients!(W, uprev, p, t; gamma = dtgamma)
+        if new_W || isdae || !isnewton(nlsolver) || uses_live_W(alg.linsolve)
+            update_coefficients!(W, uprev, p, t; gamma = dtgamma)
+            !new_W && !isdae && isnewton(nlsolver) && set_W_γdt!(nlsolver, dtgamma, false)
+        end
     else # concrete W using jacobian from `calc_J!`
         if isdae
             dae_jac = isnewton(lcache) ? lcache.dae_jacobians : nothing

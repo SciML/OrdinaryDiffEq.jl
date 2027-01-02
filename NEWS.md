@@ -1,3 +1,7 @@
+# Developer API
+
+`OrdinaryDiffEqCore.get_W_γdt` exposes the active Newton matrix scale for IRKC error smoothing. The three-argument `set_W_γdt!` can record a live operator shift while retaining the Newton reuse metadata.
+
 # Numerical updates
 
 ABM32, ABM43, and ABM54 use their Adams–Bashforth predictors in steady steps; their numerical results change.

@@ -256,6 +256,7 @@ OrdinaryDiffEqCore.AbstractNLSolverAlgorithm
 OrdinaryDiffEqCore.AbstractNLSolverCache
 OrdinaryDiffEqCore.nlsolve_f
 OrdinaryDiffEqCore.get_W
+OrdinaryDiffEqCore.get_W_γdt
 OrdinaryDiffEqCore.set_new_W!
 OrdinaryDiffEqCore.set_W_γdt!
 OrdinaryDiffEqCore.get_new_W_γdt_cutoff
