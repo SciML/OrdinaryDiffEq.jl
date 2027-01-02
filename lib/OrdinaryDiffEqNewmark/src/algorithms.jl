@@ -91,22 +91,27 @@ with the standard Newmark update formulas for uₙ₊₁ and vₙ₊₁.
 
 ## Constructors
 
-    GeneralizedAlpha(; rho_inf)                  # spectral radius ρ∞ ∈ [0, 1]
+    GeneralizedAlpha(; rho_inf)                  # Chung-Hulbert ρ∞ ∈ [1/3, 1]
     GeneralizedAlpha(αm, αf, β, γ)               # all four parameters directly
     GeneralizedAlpha(; alpha_hht)                 # HHT-α convenience (αₘ = 0)
 
 ### ρ∞ parameterization (recommended)
 
-ρ∞ ∈ [0, 1] is the spectral radius at infinity (high-frequency damping).
-ρ∞ = 1 → no algorithmic damping (identical to Newmark with γ = 1/2, β = 1/4).
-ρ∞ = 0 → maximum algorithmic damping.
+ρ∞ is the high-frequency spectral radius of the Chung & Hulbert scheme and sets
+the amount of algorithmic damping. ρ∞ = 1 gives none (identical to Newmark with
+γ = 1/2, β = 1/4) and smaller values give more. ρ∞ < 1/3 implies γ > 1, which
+the constructor rejects.
+
+This implementation re-derives the acceleration on every step (see below), so on
+linear problems it damps less than Chung & Hulbert's scheme: its high-frequency
+spectral radius is √(1 - (1 - ρ∞)²(1 + ρ∞)/2), about 0.84 at ρ∞ = 1/3.
 
 Parameters are set optimally (Chung & Hulbert 1993):
 
     αₘ = (2ρ∞ - 1) / (ρ∞ + 1)
     αf  = ρ∞        / (ρ∞ + 1)
     γ   = 1/2 - αₘ + αf
-    β   = (1/2 + αf - αₘ)² / 4
+    β   = (1 - αₘ + αf)² / 4
 
 ### HHT-α convenience constructor
 
@@ -129,10 +134,8 @@ coefficient magnitude clamped at 1/100 from below so that the velocity channel
 stays live on the family γ = 1/(2κ) where it otherwise vanishes. Large ρ∞
 sits inside that clamp (ρ∞ = 0.9 has γ - 1/(2κ) ≈ 0.0026, ρ∞ = 1 is exactly
 on the family); measured on u'' = -ω²u at ω = 100, ρ∞ = 0.9 holds the global
-error below 0.7·nsteps·tol for tol = 1e-4..1e-6. Parameter sets with β
-within 1/24 of 1/(6κ) and γ within 1/100 of 1/(2κ) are rejected in adaptive
-mode because neither leading error coefficient is measurable there; they
-remain available with `adaptive = false`.
+error below 3.2·nsteps·tol for tol = 1e-4..1e-6. The constructor's β bound
+keeps β at least 1/12 above 1/(6κ), so the position coefficient never vanishes.
 
 ## References
 
@@ -180,7 +183,7 @@ function GeneralizedAlpha(
         αm = (2ρ - 1) / (ρ + 1)
         αf = ρ / (ρ + 1)
         γ = 1 / 2 - αm + αf
-        β = (1 / 2 + αf - αm)^2 / 4
+        β = (1 - αm + αf)^2 / 4
 
         # HHT-alpha case
     elseif !isnothing(alpha_hht)
@@ -199,8 +202,9 @@ function GeneralizedAlpha(
     @assert concrete_jac === nothing "Using a user-defined Jacobian in GeneralizedAlpha is not yet possible."
     @assert αm ≤ αf "Unconditional stability requires αm ≤ αf; got αm=$αm, αf=$αf"
     @assert αf ≤ 0.5 "Unconditional stability requires αf ≤ 1/2; got αf=$αf"
-    β_min = (1 / 2 + αf - αm)^2 / 4
-    @assert β ≥ β_min "Unconditional stability requires β ≥ $(β_min); got β=$β"
+    β_min = 1 / 4 + (αf - αm) / 2
+    # ≈ admits parameter sets on the bound that round to just below it
+    @assert β ≥ β_min || β ≈ β_min "Unconditional stability requires β ≥ $(β_min); got β=$β"
     @assert 0.0 ≤ γ ≤ 1.0 "γ outside admissible range [0, 1]; got γ=$γ"
 
     return GeneralizedAlpha(αm, αf, β, γ, nlsolve, autodiff, thread, _unwrap_val(concrete_jac))
