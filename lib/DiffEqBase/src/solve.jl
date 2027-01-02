@@ -863,7 +863,7 @@ function init(
     return init(prob.prob, alg, args...; kwargs...)
 end
 
-function get_concrete_problem(prob, isadapt; alg = nothing, defer_callback_erasure = Val(false), kwargs...)
+Base.@constprop :aggressive function get_concrete_problem(prob, isadapt; alg = nothing, defer_callback_erasure = Val(false), kwargs...)
     oldprob = prob
     prob = get_updated_symbolic_problem(SciMLBase.get_root_indp(prob), prob; kwargs...)
     if prob !== oldprob
@@ -918,7 +918,7 @@ function _promote_f(
     )
 end
 
-function get_concrete_problem(prob::DAEProblem, isadapt; alg = nothing, defer_callback_erasure = Val(false), kwargs...)
+Base.@constprop :aggressive function get_concrete_problem(prob::DAEProblem, isadapt; alg = nothing, defer_callback_erasure = Val(false), kwargs...)
     oldprob = prob
     prob = get_updated_symbolic_problem(SciMLBase.get_root_indp(prob), prob; kwargs...)
     if prob !== oldprob
@@ -955,7 +955,7 @@ function get_concrete_problem(prob::DAEProblem, isadapt; alg = nothing, defer_ca
     end
 end
 
-function get_concrete_problem(prob::DDEProblem, isadapt; kwargs...)
+Base.@constprop :aggressive function get_concrete_problem(prob::DDEProblem, isadapt; kwargs...)
     oldprob = prob
     prob = get_updated_symbolic_problem(SciMLBase.get_root_indp(prob), prob; kwargs...)
     if prob !== oldprob
@@ -1445,7 +1445,7 @@ dispatch reaches `solve`.
 """
 prepare_alg(alg, u0, p, f) = alg
 
-function get_concrete_tspan(prob, isadapt, kwargs, p)
+Base.@constprop :aggressive function get_concrete_tspan(prob, isadapt, kwargs, p)
     if prob.tspan isa Function
         tspan = prob.tspan(p)
     elseif haskey(kwargs, :tspan)
