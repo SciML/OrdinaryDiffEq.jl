@@ -416,22 +416,36 @@ function modify_dt_for_tstops!(integrator)
         tdir_t = integrator.tdir * integrator.t
         tdir_tstop = first_tstop(integrator)
         distance_to_tstop = abs(tdir_tstop - tdir_t)
-        # A shorter step only lands on the stop if its computed endpoint rounds to it.
-        # Marking it based on proximity alone would save its state at the wrong time.
-        reaches_tstop(dt) = dt >= distance_to_tstop ||
-            integrator.tdir * (integrator.t + integrator.tdir * dt) >= tdir_tstop
+        function step_toward_tstop(dt)
+            if dt >= distance_to_tstop
+                return distance_to_tstop, true
+            end
+
+            if integrator.t isa AbstractFloat && isfinite(integrator.t) && isfinite(tdir_tstop)
+                # Allow accumulated rounding drift, but bound the correction relative
+                # to the requested step too. One hundredth of sqrt(eps) is less
+                # than one relative ulp for Float16, so a genuinely shorter step
+                # in that precision is not stretched to the stop.
+                time_tol = 100 * eps(max(abs(integrator.t), abs(tdir_tstop)))
+                step_tol = (sqrt(eps(one(integrator.t))) / 100) * dt
+                if distance_to_tstop - dt <= min(time_tol, step_tol)
+                    # Actually integrate the tiny correction instead of saving the
+                    # state of the shorter step under the tstop's time.
+                    return distance_to_tstop, true
+                end
+            end
+
+            # A nominally shorter step may already round to the target time.
+            reaches_tstop = integrator.tdir * (integrator.t + integrator.tdir * dt) >= tdir_tstop
+            return dt, reaches_tstop
+        end
 
         if integrator.opts.adaptive
             original_dt = abs(integrator.dt)
             integrator.dtpropose = integrator.tdir * original_dt
-            if !reaches_tstop(original_dt)
-                _set_tstop_flag!(integrator, false)
-            else
-                _set_tstop_flag!(
-                    integrator, true, integrator.tdir * tdir_tstop
-                )
-            end
-            integrator.dt = integrator.tdir * min(original_dt, distance_to_tstop)
+            dt, reaches_tstop = step_toward_tstop(original_dt)
+            _set_tstop_flag!(integrator, reaches_tstop, integrator.tdir * tdir_tstop)
+            integrator.dt = integrator.tdir * dt
         elseif iszero(integrator.dtcache) && integrator.dtchangeable
             integrator.dt = integrator.tdir * distance_to_tstop
             _set_tstop_flag!(
@@ -440,15 +454,9 @@ function modify_dt_for_tstops!(integrator)
         elseif integrator.dtchangeable && !integrator.force_stepfail
             # always try to step! with dtcache, but lower if a tstop
             # however, if force_stepfail then don't set to dtcache, and no tstop worry
-            if !reaches_tstop(abs(integrator.dtcache))
-                _set_tstop_flag!(integrator, false)
-            else
-                _set_tstop_flag!(
-                    integrator, true, integrator.tdir * tdir_tstop
-                )
-            end
-            integrator.dt = integrator.tdir *
-                min(abs(integrator.dtcache), distance_to_tstop)
+            dt, reaches_tstop = step_toward_tstop(abs(integrator.dtcache))
+            _set_tstop_flag!(integrator, reaches_tstop, integrator.tdir * tdir_tstop)
+            integrator.dt = integrator.tdir * dt
         else
             _set_tstop_flag!(integrator, false)
         end

@@ -913,13 +913,17 @@ end
         jac = (u, p, t) -> zero(u), tgrad = (u, p, t) -> zero(u)
     )
     tf = Float16(0.125)
-    for adaptive in (true, false), (t0, tend) in ((zero(tf), tf), (tf, zero(tf)))
+    for adaptive in (true, false), (t0, tend) in ((zero(tf), tf), (tf, zero(tf))), dt in (Float16(0.115), prevfloat(tf))
         prob = ODEProblem(f, Float64(t0), (t0, tend))
+        signed_dt = copysign(dt, tend - t0)
         sol = solve(
-            prob, Rosenbrock23(); adaptive, dt = copysign(Float16(0.115), tend - t0),
+            prob, Rosenbrock23(); adaptive, dt = signed_dt,
             abstol = 1.0e-8, reltol = 1.0e-8
         )
         @test sol.retcode === ReturnCode.Success
+        @test length(sol.t) >= 3
+        @test sol.t[2] == t0 + signed_dt
+        @test isapprox(sol.u[2], Float64(sol.t[2]); atol = 1.0e-8)
         @test last(sol.t) == tend
         @test isapprox(last(sol.u), Float64(tend); atol = 1.0e-8)
     end
