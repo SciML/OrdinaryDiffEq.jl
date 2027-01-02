@@ -381,6 +381,47 @@ end
     end
 end
 
+@testset "Rodas5Pr residual tolerance is sign symmetric" begin
+    f(u, p, t) = zero(u)
+    f!(du, u, p, t) = fill!(du, zero(eltype(du)))
+    const_tol = 1 / 1024
+    for (rhs, positive) in ((f, 1.0), (f, [1.0, 1.0]), (f!, [1.0, 1.0]))
+        sols = map((positive, -positive)) do u0
+            prob = ODEProblem(rhs, u0, (0.0, 1.0))
+            sol = solve(
+                prob, Rodas5Pr(); abstol = const_tol, reltol = const_tol,
+                dt = 1 / 8, calck = true, maxiters = 32
+            )
+            @test SciMLBase.successful_retcode(sol)
+            @test last(sol.t) == last(prob.tspan)
+            @test all(==(u0), sol.u)
+            @test sol.stats.nreject == 0
+            sol
+        end
+        @test sols[1].t == sols[2].t
+    end
+end
+
+@testset "Rodas5Pr applies scalar abstol to each component" begin
+    decay(u, p, t) = -p * u
+    decay!(du, u, p, t) = (du .= -p .* u)
+    jac!(J, u, p, t) = (fill!(J, 0); foreach(i -> J[i, i] = -p, axes(J, 1)))
+    for f in (decay, ODEFunction(decay!; jac = jac!))
+        u0 = Float32[1, 2]
+        prob = ODEProblem(f, u0, (0.0f0, 1.0f0), 1.5f0)
+        sols = map((1.0f-5, fill(1.0f-5, 2))) do abstol
+            solve(prob, Rodas5Pr(); abstol, reltol = 1.0f-6, dt = 0.125f0, calck = true)
+        end
+        for sol in sols
+            @test SciMLBase.successful_retcode(sol)
+            @test last(sol.t) == 1.0f0
+            @test sol.u[end] ≈ u0 .* exp(-1.5f0) atol = 1.0f-5
+        end
+        @test sols[1].stats.naccept == sols[2].stats.naccept
+        @test sols[1].stats.nreject == sols[2].stats.nreject
+    end
+end
+
 @testset "ADTypes" begin
     for T in [
             Rosenbrock23,

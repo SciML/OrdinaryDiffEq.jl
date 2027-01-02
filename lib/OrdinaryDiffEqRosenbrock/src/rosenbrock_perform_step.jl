@@ -516,6 +516,16 @@ function initialize!(integrator, cache::RosenbrockCombinedConstantCache)
     return
 end
 
+@inline @muladd function _rodas5pr_residual_error(defect, midpoint, abstol, reltol)
+    residual = norm(defect)
+    bound = norm(abstol .+ reltol .* abs.(midpoint))
+    # A zero residual satisfies the bound even when the tolerance is exactly zero.
+    if iszero(bound) && iszero(residual)
+        bound = oneunit(bound)
+    end
+    return residual / bound
+end
+
 @muladd function perform_step!(
         integrator, cache::RosenbrockCombinedConstantCache, repeat_step = false
     )
@@ -631,8 +641,9 @@ end
                 else
                     du2 = mass_matrix * du1 - du
                 end
-                EEst = norm(du2) /
-                    norm(integrator.opts.abstol .+ integrator.opts.reltol .* k2)
+                EEst = _rodas5pr_residual_error(
+                    du2, k2, integrator.opts.abstol, integrator.opts.reltol
+                )
                 OrdinaryDiffEqCore.set_EEst!(integrator, max(EEst, OrdinaryDiffEqCore.get_EEst(integrator)))
             end
         else
@@ -926,8 +937,9 @@ end
                     mul!(_vec(du2), mass_matrix, _vec(du1))
                     @.. du2 -= du
                 end
-                EEst = norm(du2) /
-                    norm(integrator.opts.abstol .+ integrator.opts.reltol .* ks[2])
+                EEst = _rodas5pr_residual_error(
+                    du2, ks[2], integrator.opts.abstol, integrator.opts.reltol
+                )
                 OrdinaryDiffEqCore.set_EEst!(integrator, max(EEst, OrdinaryDiffEqCore.get_EEst(integrator)))
             end
         else
