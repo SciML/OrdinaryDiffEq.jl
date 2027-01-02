@@ -526,34 +526,55 @@ function residual_to_z_scale(nlsolver, isdae)
         inv(cache.invγdt)
 end
 
-matrix_norm_convertible(x::Union{AbstractMatrix, UniformScaling, Factorization, Number}) = true
+matrix_norm_convertible(x::Union{AbstractMatrix, UniformScaling, Number}) = true
 matrix_norm_convertible(x::AbstractSciMLOperator) = isconvertible(x)
 matrix_norm_convertible(x) = false
 
-"""
-    zero_update_W_norm(W)
-
-One-norm of a concrete Newton matrix, or `nothing` when `W` is matrix-free or
-otherwise has no cheap concrete representation.
-"""
-zero_update_W_norm(W::AbstractMatrix) = opnorm(W, 1)
-zero_update_W_norm(W::Number) = abs(W)
-zero_update_W_norm(W::UniformScaling) = abs(W.λ)
-zero_update_W_norm(::StaticWOperator) = nothing
-function zero_update_W_norm(W::WOperator)
-    matrix_norm_convertible(W.mass_matrix) && matrix_norm_convertible(W.J) ||
-        return nothing
-    Wmat = convert(AbstractMatrix, W)
-    Wmat isa AbstractMatrix || return nothing
-    return opnorm(Wmat, 1)
+# Norm of a matrix-like object when it is already concrete or cheaply concretized.
+# `nothing` means matrix-free, not zero.
+function zero_update_matrix_scale(A)
+    A isa AbstractMatrix && return opnorm(A, 1)
+    A isa UniformScaling && return abs(A.λ)
+    A isa Number && return abs(A)
+    if A isa AbstractSciMLOperator && isconvertible(A)
+        Amat = convert(AbstractMatrix, A)
+        Amat isa AbstractMatrix && return opnorm(Amat, 1)
+    end
+    return nothing
 end
-function zero_update_W_norm(W::AbstractSciMLOperator)
+
+"""
+    zero_update_W_scale(W)
+
+Scale of the Newton matrix in the one-norm, or `nothing` when no part of `W`
+has a cheap concrete representation. A matrix-free `WOperator`'s scale uses
+the available mass-matrix/time and concrete-Jacobian parts of `W`.
+"""
+zero_update_W_scale(W::AbstractMatrix) = opnorm(W, 1)
+zero_update_W_scale(W::Number) = abs(W)
+zero_update_W_scale(W::UniformScaling) = abs(W.λ)
+zero_update_W_scale(::StaticWOperator) = nothing
+function zero_update_W_scale(W::WOperator)
+    if matrix_norm_convertible(W.mass_matrix) && matrix_norm_convertible(W.J)
+        Wmat = convert(AbstractMatrix, W)
+        Wmat isa AbstractMatrix && return opnorm(Wmat, 1)
+    end
+
+    scale = zero_update_matrix_scale(W.J)
+    mass_scale = zero_update_matrix_scale(W.mass_matrix)
+    if mass_scale !== nothing
+        mass_time_scale = mass_scale / abs(W.gamma)
+        scale = scale === nothing ? mass_time_scale : scale + mass_time_scale
+    end
+    return scale
+end
+function zero_update_W_scale(W::AbstractSciMLOperator)
     isconvertible(W) || return nothing
     Wmat = convert(AbstractMatrix, W)
     Wmat isa AbstractMatrix || return nothing
     return opnorm(Wmat, 1)
 end
-zero_update_W_norm(W) = nothing
+zero_update_W_scale(W) = nothing
 
 function zero_update_stage_unsolved_weighted(nlsolver, integrator, resid)
     (; uprev, t, opts) = integrator
@@ -585,21 +606,23 @@ same residual, that contract applies uniformly to ODE, mass-matrix, coefficient-
 multistep, and DAE stages. A singular `W` gives no tolerance-sized correction for any
 nonzero residual.
 
-When a matrix-free `W` has no concrete norm, fall back to the stage time scaling already
-used by `residual_to_z_scale`; iterative matrix-free linear solvers normally test their
-own residual before reporting success, so the direct least-squares zero correction this
-guard targets is the concrete-`W` case.
+A matrix-free `WOperator` exposes its mass-matrix/time coefficient without a matrix
+product. That coefficient, plus any concrete Jacobian part, is a conservative scale
+reference: it rescales with the stage equations and still identifies the exactly
+singular direct and Krylov zero corrections this guard targets. Only a matrix-free
+operator with no concrete mass or Jacobian scale falls back to the stage time scaling
+already used by `residual_to_z_scale`.
 """
 function zero_update_stage_unsolved(
         nlsolver::NLSolver{<:NLNewton, true}, integrator, resid
     )
     (; cache, κ) = nlsolver
-    Wnorm = zero_update_W_norm(cache.W)
-    Wnorm === nothing &&
+    Wscale = zero_update_W_scale(cache.W)
+    Wscale === nothing &&
         return zero_update_stage_unsolved_weighted(nlsolver, integrator, resid)
     resid_norm = sum(abs, resid)
     ztol_norm = sum(weight -> abs(inv(weight)), cache.weight)
-    return !(resid_norm <= κ * Wnorm * ztol_norm)
+    return !(resid_norm <= κ * Wscale * ztol_norm)
 end
 
 function _update_nlsolvealg_W_oop!(nlcache, integrator, dtgamma, new_jac = true)

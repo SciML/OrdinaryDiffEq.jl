@@ -1,6 +1,7 @@
 using OrdinaryDiffEqBDF, OrdinaryDiffEqSDIRK
 using OrdinaryDiffEqCore
 using SciMLBase
+using LinearSolve: KrylovJL_GMRES
 using Test
 
 # Issue #5692 case (c): at the first in-place FBDF step the Newton matrix is
@@ -41,11 +42,12 @@ end
 @testset "mass-matrix rescaling does not hide an unsolved zero update" begin
     # Multiplying a mass-matrix ODE by c multiplies both W and the stage residual
     # by c. At dt = 1/2 this linear stage has W = 2c - c/dt = 0, so the zero
-    # least-squares correction is invalid at every nonzero c.
-    for c in (1.0e-12, 1.0, 1.0e12)
+    # least-squares correction is invalid at every nonzero c, whether W is concrete or matrix-free.
+    for c in (1.0e-12, 1.0, 1.0e12),
+            alg in (ImplicitEuler(), ImplicitEuler(linsolve = KrylovJL_GMRES()))
         f = ODEFunction(scaled_linear_mass!; mass_matrix = fill(c, 1, 1))
         prob = ODEProblem(f, [1.0], (0.0, 1.0), c)
-        integ = init(prob, ImplicitEuler(); dt = 0.5, adaptive = false)
+        integ = init(prob, alg; dt = 0.5, adaptive = false)
         step!(integ)
         @test !integ.accept_step
     end
