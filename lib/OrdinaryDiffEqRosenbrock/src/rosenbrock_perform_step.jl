@@ -1,3 +1,43 @@
+function _reject_failed_rosenbrock_step!(integrator, retcode)
+    integrator.force_stepfail = true
+    # A failed solve cannot be accepted or retried at the same forced minimum step.
+    if integrator.opts.adaptive && integrator.opts.force_dtmin &&
+            abs(integrator.dt) <= timedepentdtmin(integrator)
+        SciMLBase.terminate!(integrator, retcode)
+    end
+    return nothing
+end
+
+# Core source trees before the rejection fix do not provide this hook.
+@static if isdefined(OrdinaryDiffEqCore, :_singular_retry_overflows)
+    function OrdinaryDiffEqCore._singular_retry_overflows(
+            dt, cache::Union{Rosenbrock23Cache, Rosenbrock32Cache}
+        )
+        return OrdinaryDiffEqCore._step_reciprocal_overflows(dt * cache.tab.d)
+    end
+
+    function OrdinaryDiffEqCore._singular_retry_overflows(
+            dt, cache::Union{Rosenbrock23ConstantCache, Rosenbrock32ConstantCache}
+        )
+        return OrdinaryDiffEqCore._step_reciprocal_overflows(dt * cache.d)
+    end
+
+    function OrdinaryDiffEqCore._singular_retry_overflows(
+            dt, cache::Union{RosenbrockCache, RosenbrockCombinedConstantCache}
+        )
+        dt_val = constvalue(dt)
+        invdt = inv(dt_val)
+        if !isfinite(invdt) || OrdinaryDiffEqCore._step_reciprocal_overflows(dt_val * cache.tab.gamma)
+            return true
+        end
+        if cache isa RosenbrockCache
+            scale_type = typeof(constvalue(zero(eltype(cache.dtC))))
+            return any(c -> !isfinite(convert(scale_type, constvalue(c) * invdt)), cache.tab.C)
+        end
+        return any(c -> !isfinite(constvalue(c) * invdt), cache.tab.C)
+    end
+end
+
 @inline function _rosenbrock_linsolve_failed!(integrator, linres)
     integrator.stats.nsolve += 1
     if !SciMLBase.successful_retcode(linres.retcode) &&
@@ -5,7 +45,9 @@
         linres.retcode === SciMLBase.ReturnCode.Singular &&
             OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
         recursivecopy!(integrator.u, integrator.uprev)
-        integrator.force_stepfail = true
+        retcode = linres.retcode === SciMLBase.ReturnCode.Singular ?
+            SciMLBase.ReturnCode.Singular : SciMLBase.ReturnCode.ConvergenceFailure
+        _reject_failed_rosenbrock_step!(integrator, retcode)
         return true
     end
     return false
@@ -233,11 +275,11 @@ end
 
     if mass_matrix === I
         @.. broadcast = false linsolve_tmp = k₃ - c₃₂ * (k₂ - f₁) - 2(k₁ - fsalfirst) +
-            dt * dT
+            dtγ * dT
     else
         @.. broadcast = false du2 = c₃₂ * k₂ + 2k₁
         mul!(_vec(du1), mass_matrix, _vec(du2))
-        @.. broadcast = false linsolve_tmp = k₃ - du1 + c₃₂ * f₁ + 2fsalfirst + dt * dT
+        @.. broadcast = false linsolve_tmp = k₃ - du1 + c₃₂ * f₁ + 2fsalfirst + dtγ * dT
     end
 
     linres = dolinsolve(integrator, cache.linsolve; alg = cache.alg, b = _vec(linsolve_tmp))
@@ -292,8 +334,8 @@ end
     dT, W = calc_rosenbrock_differentiation(integrator, cache, dtγ, repeat_step)
     if !issuccess_W(W)
         OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
-        integrator.force_stepfail = true
-        OrdinaryDiffEqCore.set_EEst!(integrator, 2)
+        integrator.u = uprev
+        _reject_failed_rosenbrock_step!(integrator, SciMLBase.ReturnCode.Singular)
         return nothing
     end
 
@@ -398,8 +440,8 @@ end
     dT, W = calc_rosenbrock_differentiation(integrator, cache, dtγ, repeat_step)
     if !issuccess_W(W)
         OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
-        integrator.force_stepfail = true
-        OrdinaryDiffEqCore.set_EEst!(integrator, 2)
+        integrator.u = uprev
+        _reject_failed_rosenbrock_step!(integrator, SciMLBase.ReturnCode.Singular)
         return nothing
     end
 
@@ -425,13 +467,13 @@ end
     if mass_matrix === I
         linsolve_tmp = @.. (
             integrator.fsallast - c₃₂ * (k₂ - f₁) -
-                2(k₁ - integrator.fsalfirst) + dt * dT
+                2(k₁ - integrator.fsalfirst) + dtγ * dT
         )
     else
         linsolve_tmp = mass_matrix * (@.. c₃₂ * k₂ + 2 * k₁)
         linsolve_tmp = @.. (
             integrator.fsallast - linsolve_tmp +
-                c₃₂ * f₁ + 2 * integrator.fsalfirst + dt * dT
+                c₃₂ * f₁ + 2 * integrator.fsalfirst + dtγ * dT
         )
     end
     k₃ = _restructure_state(uprev, W \ _vec(linsolve_tmp)) * neginvdtγ
@@ -490,8 +532,8 @@ end
     dT, W = calc_rosenbrock_differentiation(integrator, cache, dtgamma, repeat_step)
     if !issuccess_W(W)
         OrdinaryDiffEqCore.mark_singular_stepfail!(integrator)
-        integrator.force_stepfail = true
-        OrdinaryDiffEqCore.set_EEst!(integrator, 2)
+        integrator.u = uprev
+        _reject_failed_rosenbrock_step!(integrator, SciMLBase.ReturnCode.Singular)
         return nothing
     end
 
@@ -502,6 +544,7 @@ end
     fsalfirst_cache = du  # save for interpolation (du gets overwritten in stage loop)
     linsolve_tmp = @.. du + (dt * d[1]) * dT
     k1 = _restructure_state(uprev, W \ -_vec(linsolve_tmp))
+    integrator.stats.nsolve += 1
     # constant number for type stability make sure this is greater than num_stages
     ks = ntuple(Returns(k1), Val(20))
 

@@ -189,7 +189,6 @@ OrdinaryDiffEqCore.has_autodiff
 OrdinaryDiffEqCore.has_special_newton_error
 OrdinaryDiffEqCore.has_dtnew_modification
 OrdinaryDiffEqCore.dtnew_modification
-OrdinaryDiffEqCore.resumes_dt_after_tstop
 OrdinaryDiffEqCore.has_stiff_interpolation
 OrdinaryDiffEqCore.allows_null_u0
 OrdinaryDiffEqCore.isaposteriori
@@ -353,6 +352,8 @@ OrdinaryDiffEqCore.finalize_step!
 OrdinaryDiffEqCore.apply_step!
 OrdinaryDiffEqCore.mark_singular_stepfail!
 OrdinaryDiffEqCore.clear_singular_stepfail!
+OrdinaryDiffEqCore._singular_retry_overflows
+OrdinaryDiffEqCore._step_reciprocal_overflows
 ```
 
 ```@autodocs

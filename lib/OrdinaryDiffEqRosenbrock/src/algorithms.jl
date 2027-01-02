@@ -523,4 +523,42 @@ if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :ODEAlgSpec)
         autodiff = true,
         mass_matrix = true,
     )
+
+    SciMLBase.alg_spec(::Type{<:Rosenbrock32}) = SciMLBase.ODEAlgSpec(
+        id = :rosenbrock32,
+        name = "Rosenbrock32",
+        families = (:rosenbrock,),
+        domains = (:stiff,),
+        coverage = :comprehensive,
+        dense = true,
+        static = true,
+        autodiff = true,
+        mass_matrix = true,
+        applicable = ctx -> !ctx.has_mass_matrix || ctx.mass_matrix_structure === :diagonal ?
+            true : (false, "Rosenbrock32 only supports diagonal mass matrices"),
+    )
+
+    SciMLBase.alg_spec(::Type{<:Rodas4}) = SciMLBase.ODEAlgSpec(
+        id = :rodas4,
+        name = "Rodas4",
+        families = (:rosenbrock,),
+        domains = (:stiff,),
+        coverage = :comprehensive,
+        dense = true,
+        static = true,
+        autodiff = true,
+        mass_matrix = true,
+    )
+
+    SciMLBase.alg_spec(::Type{<:Rodas5}) = SciMLBase.ODEAlgSpec(
+        id = :rodas5,
+        name = "Rodas5",
+        families = (:rosenbrock,),
+        domains = (:stiff,),
+        coverage = :comprehensive,
+        dense = true,
+        static = true,
+        autodiff = true,
+        mass_matrix = true,
+    )
 end

@@ -1849,4 +1849,44 @@ if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :ODEAlgSpec)
         applicable = ctx -> !ctx.has_mass_matrix || ctx.mass_matrix_structure === :diagonal ?
             true : (false, "Kvaerno5 only supports diagonal mass matrices"),
     )
+
+    SciMLBase.alg_spec(::Type{<:SDIRK2}) = SciMLBase.ODEAlgSpec(
+        id = :sdirk2,
+        name = "SDIRK2",
+        families = (:sdirk,),
+        domains = (:stiff,),
+        coverage = :comprehensive,
+        dense = true,
+        static = true,
+        autodiff = true,
+        mass_matrix = true,
+    )
+
+    SciMLBase.alg_spec(::Type{<:KenCarp3}) = SciMLBase.ODEAlgSpec(
+        id = :kencarp3,
+        name = "KenCarp3",
+        families = (:sdirk, :esdirk),
+        domains = (:stiff,),
+        coverage = :comprehensive,
+        dense = true,
+        static = true,
+        autodiff = true,
+        mass_matrix = true,
+        applicable = ctx -> !ctx.has_mass_matrix || ctx.mass_matrix_structure === :diagonal ?
+            true : (false, "KenCarp3 only supports diagonal mass matrices"),
+    )
+
+    SciMLBase.alg_spec(::Type{<:Kvaerno4}) = SciMLBase.ODEAlgSpec(
+        id = :kvaerno4,
+        name = "Kvaerno4",
+        families = (:sdirk, :esdirk),
+        domains = (:stiff,),
+        coverage = :comprehensive,
+        dense = true,
+        static = true,
+        autodiff = true,
+        mass_matrix = true,
+        applicable = ctx -> !ctx.has_mass_matrix || ctx.mass_matrix_structure === :diagonal ?
+            true : (false, "Kvaerno4 only supports diagonal mass matrices"),
+    )
 end

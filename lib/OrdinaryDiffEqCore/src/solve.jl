@@ -78,6 +78,55 @@ _disco_problem_type(::Type{F}, ::Type{T}, ::AbstractVector{C}, args) where {F, T
     IntervalNonlinearProblem
 _disco_problem_type(F, T, cbs, args) = IntervalNonlinearProblem
 
+# The problems `find_discontinuity` solves, one per continuous callback with
+# `maybe_discontinuity`; built at init and held by the controller cache.
+function _disco_problems(
+        callbacks, ::Type{tType}, u, _dt, uprev, k, cache, save_idxs, differential_vars, f, tprev, p
+    ) where {tType}
+    num_probs = 0
+    for i in callbacks.continuous_callbacks
+        if i.maybe_discontinuity::Bool
+            num_probs += 1
+        end
+    end
+    # Concrete even when empty: the erased callback vector means the discontinuity loop
+    # is compiled whether or not a callback uses it, and an abstract problem type there
+    # would leave abstract call edges into the bracketing solver. The type is inferred
+    # rather than built, so no problem is constructed for a solve that has no use for it.
+    # The zero function reads everything, `p` included, from its own state, so the
+    # problem carries no parameters and its type does not depend on `p`.
+    # The bracket holds the step fraction θ, which has the unitless type of `one(tType)`.
+    disco_zero_wrapper = FunctionWrapper{Float64, Tuple{Float64, SciMLBase.NullParameters}}
+    disco_prob_type = Base.promote_op(
+        IntervalNonlinearProblem{false}, disco_zero_wrapper, Vector{typeof(one(tType))},
+        SciMLBase.NullParameters
+    )
+    # Under `FullSpecialize` the problems hold the zero function itself, typed by its callback,
+    # when the callback types give a concrete problem type or a small `Union`; otherwise they keep
+    # the wrapper, so the storage stays concrete.
+    cbs = callbacks.continuous_callbacks
+    direct_f = SciMLBase.IntervalNonlinearFunction{false, SciMLBase.FullSpecialize}
+    args = (u, _dt, uprev, k, cache, save_idxs, differential_vars, f, tprev, p)
+    direct = !(cbs isa Tuple{}) && f isa SciMLBase.AbstractSciMLFunction &&
+        SciMLBase.specialization(f) === SciMLBase.FullSpecialize
+    if direct
+        direct_prob_type = _disco_problem_type(direct_f, tType, cbs, args)
+        direct = isconcretetype(direct_prob_type) || direct_prob_type isa Union
+        direct && (disco_prob_type = direct_prob_type)
+    end
+    make_f = direct ? direct_f : disco_zero_wrapper
+    isconcretetype(disco_prob_type) || disco_prob_type isa Union || (disco_prob_type = IntervalNonlinearProblem)
+    disco_probs = Vector{disco_prob_type}(undef, num_probs)
+    idx = 1
+    for i in callbacks.continuous_callbacks
+        if i.maybe_discontinuity::Bool
+            disco_probs[idx] = _disco_problem(make_f, tType, i, args...)
+            idx += 1
+        end
+    end
+    return disco_probs
+end
+
 # Float64 in and out, as through the `FunctionWrapper`, also when a problem holds the zero function directly.
 (z::zero_func_struct)(θ, p) = convert(Float64, _disco_zero_value(z, convert(Float64, θ)))
 
@@ -483,6 +532,7 @@ Base.@constprop :aggressive function _ode_init(
         seed = UInt64(0),
         kwargs...
     )
+    check_mm = _mass_matrix_for_init(prob.f)
     # ODE/DAE-specific validation (skip for RODE/SDE problems)
     if !(prob isa SciMLBase.AbstractRODEProblem)
         if prob isa SciMLBase.AbstractDAEProblem && alg isa OrdinaryDiffEqAlgorithm
@@ -499,14 +549,14 @@ Base.@constprop :aggressive function _ode_init(
             end
         end
 
-        if prob.f isa DynamicalODEFunction && prob.f.mass_matrix isa Tuple
-            if any(!_is_identity_massmatrix, prob.f.mass_matrix)
+        if prob.f isa DynamicalODEFunction && check_mm isa Tuple
+            if any(!_is_identity_massmatrix, check_mm)
                 error("This solver is not able to use mass matrices. For compatible solvers see https://docs.sciml.ai/DiffEqDocs/stable/solvers/dae_solve/")
             end
         elseif !(prob isa SciMLBase.AbstractDiscreteProblem) &&
                 !(prob isa SciMLBase.AbstractDAEProblem) &&
                 !is_mass_matrix_alg(alg) &&
-                !_is_identity_massmatrix(prob.f.mass_matrix)
+                !_is_identity_massmatrix(check_mm)
             error("This solver is not able to use mass matrices. For compatible solvers see https://docs.sciml.ai/DiffEqDocs/stable/solvers/dae_solve/")
         end
     end
@@ -525,8 +575,8 @@ Base.@constprop :aggressive function _ode_init(
     if alg isa OrdinaryDiffEqRosenbrockAdaptiveAlgorithm &&
             # https://github.com/SciML/OrdinaryDiffEq.jl/pull/2079 fixes this for Rosenbrock23 and 32
             !only_diagonal_mass_matrix(alg) &&
-            prob.f.mass_matrix isa AbstractMatrix &&
-            _is_zero_massmatrix(prob.f.mass_matrix)
+            check_mm isa AbstractMatrix &&
+            _is_zero_massmatrix(check_mm)
         # technically this should also warn for zero operators but those are hard to check for
         if (dense || !isempty(saveat))
             @SciMLMessage(
@@ -537,8 +587,8 @@ Base.@constprop :aggressive function _ode_init(
     end
 
     if only_diagonal_mass_matrix(alg) &&
-            prob.f.mass_matrix isa AbstractMatrix &&
-            !isdiag(prob.f.mass_matrix)
+            check_mm isa AbstractMatrix &&
+            !isdiag(check_mm)
         throw(ArgumentError("$(typeof(alg).name.name) only works with diagonal mass matrices. Please choose a solver suitable for your problem (e.g. Rodas5P)"))
     end
 
@@ -570,9 +620,9 @@ Base.@constprop :aggressive function _ode_init(
     else
         alg isa DAEAlgorithm || (
             !(prob isa SciMLBase.AbstractDiscreteProblem) &&
-                !_is_identity_massmatrix(prob.f.mass_matrix) &&
-                !(prob.f.mass_matrix isa Tuple) &&
-                ArrayInterface.issingular(prob.f.mass_matrix)
+                !_is_identity_massmatrix(check_mm) &&
+                !(check_mm isa Tuple) &&
+                ArrayInterface.issingular(check_mm)
         )
     end
     if alg isa CompositeAlgorithm && alg.choice_function isa AutoSwitch
@@ -905,6 +955,8 @@ Base.@constprop :aggressive function _ode_init(
         prob.differential_vars
     elseif !isnothing(W)
         nothing
+    elseif check_mm isa AbstractMatrix && check_mm !== prob.f.mass_matrix
+        _differential_vars_from_mass_matrix(check_mm, u)
     else
         get_differential_vars(f, u)
     end
@@ -988,47 +1040,9 @@ Base.@constprop :aggressive function _ode_init(
 
     _rng = rng === nothing ? Random.default_rng() : rng
 
-    num_probs = 0
-    for i in callbacks_internal.continuous_callbacks
-        if i.maybe_discontinuity::Bool
-            num_probs += 1
-        end
-    end
-    # Concrete even when empty: the erased callback vector means the discontinuity loop
-    # is compiled whether or not a callback uses it, and an abstract problem type there
-    # would leave abstract call edges into the bracketing solver. The type is inferred
-    # rather than built, so no problem is constructed for a solve that has no use for it.
-    # The zero function reads everything, `p` included, from its own state, so the
-    # problem carries no parameters and its type does not depend on `p`.
-    # The bracket holds the step fraction θ, which has the unitless type of `one(tType)`.
-    disco_zero_wrapper = FunctionWrapper{Float64, Tuple{Float64, SciMLBase.NullParameters}}
-    disco_prob_type = Base.promote_op(
-        IntervalNonlinearProblem{false}, disco_zero_wrapper, Vector{typeof(one(tType))},
-        SciMLBase.NullParameters
+    disco_probs = _disco_problems(
+        callbacks_internal, tType, u, _dt, uprev, k, cache, save_idxs, differential_vars, f, tprev, p
     )
-    # Under `FullSpecialize` the problems hold the zero function itself, typed by its callback,
-    # when the callback types give a concrete problem type or a small `Union`; otherwise they keep
-    # the wrapper, so the storage stays concrete.
-    cbs = callbacks_internal.continuous_callbacks
-    direct_f = SciMLBase.IntervalNonlinearFunction{false, SciMLBase.FullSpecialize}
-    args = (u, _dt, uprev, k, cache, save_idxs, differential_vars, f, tprev, p)
-    direct = !(cbs isa Tuple{}) && f isa SciMLBase.AbstractSciMLFunction &&
-        SciMLBase.specialization(f) === SciMLBase.FullSpecialize
-    if direct
-        direct_prob_type = _disco_problem_type(direct_f, tType, cbs, args)
-        direct = isconcretetype(direct_prob_type) || direct_prob_type isa Union
-        direct && (disco_prob_type = direct_prob_type)
-    end
-    make_f = direct ? direct_f : disco_zero_wrapper
-    isconcretetype(disco_prob_type) || disco_prob_type isa Union || (disco_prob_type = IntervalNonlinearProblem)
-    disco_probs = Vector{disco_prob_type}(undef, num_probs)
-    idx = 1
-    for i in callbacks_internal.continuous_callbacks
-        if i.maybe_discontinuity::Bool
-            disco_probs[idx] = _disco_problem(make_f, tType, i, args...)
-            idx += 1
-        end
-    end
 
     controller_cache = setup_controller_cache(_alg, cache, controller, EEstT, disco_probs)
 
