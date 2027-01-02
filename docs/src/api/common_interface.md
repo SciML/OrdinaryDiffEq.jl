@@ -161,6 +161,30 @@ Filter = x -> x in [
 
 ## Default algorithm
 
+For stiff in-place ODEs above 500 states, the default algorithms use FBDF with
+LinearSolve's `SupernodalLUFactorization(; matching = true)` when available for a
+strided state backed by a CPU `Array`, a CPU `SparseMatrixCSC` Jacobian prototype,
+and a compatible mass matrix. Supported mass matrices are scalar multiples of
+`I`, CSC matrices, and `Diagonal`, `Bidiagonal`, `Tridiagonal` and
+`SymTridiagonal` with CPU strided-vector storage. State and factorization
+scalar types must match and be `Float16`, `Float32`, `Float64`, `BigFloat` or
+their complex counterparts.
+
+Other storage and scalar types, linear-operator ODEs, splits with a linear first
+operator and no analytic Jacobian, and supplied `jvp` callbacks use GMRES.
+For generated Jacobians, sparse LU requires automatic coloring and CSC
+`sparsity` with the same stored positions as the Jacobian prototype after
+mass-matrix entries are added. An explicit `colorvec` or
+`autodiff = AutoSparse(...)` selects GMRES for generated Jacobians.
+`ODEFunction` defaults `sparsity` to the Jacobian prototype. A split may need
+an explicit pattern.
+
+Set `concrete_jac = false` for matrix-free GMRES with the default linear solver.
+For in-place problems an explicit `linsolve` takes precedence, and passing
+`linsolve = nothing` lets each method choose its linear solver.
+Large out-of-place problems use the FBDF variant configured with GMRES by default.
+The out-of-place cache handles its own shifted-matrix solves.
+
 ```@docs
 OrdinaryDiffEqDefault.DefaultODEAlgorithm
 OrdinaryDiffEqDefault.DefaultImplicitODEAlgorithm

@@ -38,8 +38,8 @@ an explicit algorithm for an ODE problem.
 
 `DefaultODEAlgorithm` starts with explicit nonstiff methods and switches to stiff
 methods when stiffness is detected. It chooses among `Tsit5`, `Vern7`,
-`Rosenbrock23`, `Rodas5P`, and `FBDF`, using Krylov-based `FBDF` for larger stiff
-systems.
+`Rosenbrock23`, `Rodas5P`, and `FBDF`. For stiff in-place systems with more than 500
+states, see [Default algorithm](@ref) for sparse FBDF eligibility and options.
 
 # Keywords
 
@@ -71,12 +71,39 @@ function DefaultODEAlgorithm(; lazy = Val{true}(), stiffalgfirst = false, kwargs
     return AutoAlgSwitch(nonstiff, stiff; stiffalgfirst)
 end
 
-function isdefaultalg(
-        alg::CompositeAlgorithm{
-            <:Any, <:Tuple{Tsit5, Vern7, Rosenbrock23, Rodas5P, FBDF, FBDF},
-        }
+const DefaultCompositeAlgorithm{F} = CompositeAlgorithm{
+    <:Any, <:Tuple{Tsit5, Vern7, Rosenbrock23, Rodas5P, FBDF, FBDF}, F,
+}
+
+isdefaultalg(::DefaultCompositeAlgorithm) = true
+
+function DiffEqBase.prepare_alg(
+        alg::DefaultCompositeAlgorithm{<:Union{AutoSwitch, AutoSwitchCache}},
+        u0, p, prob::SciMLBase.AbstractODEProblem
     )
-    return true
+    AS = alg.choice_function
+    # Reusing a solution's algorithm must start from the original configuration.
+    algs = (AS.nonstiffalg..., AS.stiffalg...)
+    slot = Int(DefaultSolverChoice.FBDF)
+    fbdf = algs[slot]
+    prepared_algs = map(a -> DiffEqBase.prepare_alg(a, u0, p, prob), algs)
+    if fbdf.linsolve === nothing && algs[end].linsolve !== nothing &&
+            concrete_jac(fbdf) !== false && SciMLBase.isinplace(prob) &&
+            !SciMLBase.has_jvp(prob.f) && has_strided_cpu_storage(u0) &&
+            length(u0) > MEDIUMSIZE && has_sparse_jacobian_storage(prob.f, fbdf)
+        linsolve = default_sparse_linsolve(u0, prob, concrete_jac(fbdf))
+        if linsolve !== nothing
+            prepared_algs = (
+                prepared_algs[1:(slot - 1)]..., remake(prepared_algs[slot]; linsolve),
+                prepared_algs[(slot + 1):end]...,
+            )
+        end
+    end
+    auto = AutoSwitch(
+        AS.nonstiffalg, AS.stiffalg, AS.maxstiffstep, AS.maxnonstiffstep,
+        AS.nonstifftol, AS.stifftol, AS.dtfac, AS.stiffalgfirst, AS.switch_max
+    )
+    return CompositeAlgorithm(prepared_algs, auto)
 end
 
 SciMLBase.supports_solve_rng(::SciMLBase.AbstractODEProblem, ::Nothing) = true
@@ -152,13 +179,72 @@ function nonstiffchoice(reltol)
     return Int(x)
 end
 
-function stiffchoice(reltol, len, mass_matrix)
+has_strided_cpu_storage(::Any) = false
+has_strided_cpu_storage(::Array) = true
+function has_strided_cpu_storage(u::StridedArray)
+    # Device arrays can subtype DenseArray, which is included in StridedArray.
+    storage = parent(u)
+    return storage !== u && has_strided_cpu_storage(storage)
+end
+
+function has_sparse_jacobian_storage(f, fbdf)
+    return f.jac_prototype isa SparseMatrixCSC && f.mass_matrix isa Union{
+        UniformScaling, SparseMatrixCSC, Diagonal{<:Any, <:StridedVector},
+        Bidiagonal{<:Any, <:StridedVector}, Tridiagonal{<:Any, <:StridedVector},
+        SymTridiagonal{<:Any, <:StridedVector},
+    } && (
+        f.jac !== nothing || (
+            f.sparsity isa SparseMatrixCSC && f.colorvec === nothing &&
+                (fbdf.linsolve !== nothing || !(alg_autodiff(fbdf) isa AutoSparse))
+        )
+    )
+end
+
+function same_csc_pattern(A::SparseMatrixCSC, B::SparseMatrixCSC)
+    return A === B || (
+        size(A) == size(B) && rowvals(A) == rowvals(B) &&
+            all(j -> nzrange(A, j) == nzrange(B, j), axes(A, 2))
+    )
+end
+
+function default_sparse_linsolve(u0, prob, concrete_jac)
+    isdefined(LinearSolve, :SupernodalLUFactorization) || return nothing
+    f = prob.f
+    # Linear ODEs use the RHS operator, and linear splits skip Jacobian differentiation setup.
+    f isa ODEFunction && SciMLBase.islinear(f.f) && return nothing
+    f isa SplitFunction && f.jac === nothing && SciMLBase.islinear(f) && return nothing
+    # Colored differentiation writes into the prototype after adding mass-matrix entries.
+    f.jac === nothing && !same_csc_pattern(f.jac_prototype, f.sparsity) && return nothing
+
+    T = SciMLBase.value(eltype(u0))
+    J = SciMLBase.value(eltype(f.jac_prototype))
+    FloatTypes = Union{Float16, Float32, Float64, BigFloat}
+    # SupernodalLU writes into a workspace with the same scalar type as its factors.
+    T === J && T <: Union{FloatTypes, Complex{<:FloatTypes}} || return nothing
+    if concrete_jac === true
+        M = SciMLBase.value(eltype(f.mass_matrix))
+        Time = SciMLBase.value(eltype(prob.tspan))
+        promote_type(J, M, Time) === T || return nothing
+    end
+    return LinearSolve.SupernodalLUFactorization(; matching = true)
+end
+
+function stiffchoice(AS, integrator)
+    u, f = integrator.u, integrator.f
+    len = length(u)
     x = if len > MEDIUMSIZE
-        DefaultSolverChoice.KrylovFBDF
+        slot = Int(DefaultSolverChoice.FBDF)
+        fbdf = integrator.alg.algs[slot]
+        if fbdf.linsolve !== nothing && concrete_jac(fbdf) !== false &&
+                has_sparse_jacobian_storage(f, AS.stiffalg[slot - NUM_NONSTIFF])
+            DefaultSolverChoice.FBDF
+        else
+            DefaultSolverChoice.KrylovFBDF
+        end
     elseif len > SMALLSIZE
         DefaultSolverChoice.FBDF
     else
-        if reltol < LOW_TOL || !_is_identity_massmatrix(mass_matrix)
+        if integrator.opts.reltol < LOW_TOL || !_is_identity_massmatrix(f.mass_matrix)
             DefaultSolverChoice.Rodas5P
         else
             DefaultSolverChoice.Rosenbrock23
@@ -168,7 +254,6 @@ function stiffchoice(reltol, len, mass_matrix)
 end
 
 function default_autoswitch(AS::AutoSwitchCache, integrator)
-    len = length(integrator.u)
     reltol = integrator.opts.reltol
 
     # Choose the starting method
@@ -181,7 +266,7 @@ function default_autoswitch(AS::AutoSwitchCache, integrator)
         AS.is_stiffalg = AS.stiffalgfirst ||
             !_is_identity_massmatrix(integrator.f.mass_matrix)
         AS.current = if AS.is_stiffalg
-            stiffchoice(reltol, len, integrator.f.mass_matrix)
+            stiffchoice(AS, integrator)
         else
             nonstiffchoice(reltol)
         end
@@ -202,7 +287,7 @@ function default_autoswitch(AS::AutoSwitchCache, integrator)
     elseif (!AS.is_stiffalg && AS.count > AS.maxstiffstep)
         integrator.dt = dt * AS.dtfac
         AS.is_stiffalg = true
-        AS.current = stiffchoice(reltol, len, integrator.f.mass_matrix)
+        AS.current = stiffchoice(AS, integrator)
     elseif (AS.is_stiffalg && AS.count < -AS.maxnonstiffstep)
         integrator.dt = dt / AS.dtfac
         AS.is_stiffalg = false
@@ -211,14 +296,7 @@ function default_autoswitch(AS::AutoSwitchCache, integrator)
     return AS.current
 end
 
-# hack for the default alg
-function is_mass_matrix_alg(
-        alg::CompositeAlgorithm{
-            <:Any, <:Tuple{Tsit5, Vern7, Rosenbrock23, Rodas5P, FBDF, FBDF},
-        }
-    )
-    return true
-end
+is_mass_matrix_alg(::DefaultCompositeAlgorithm) = true
 
 """
     DefaultImplicitODEAlgorithm(; lazy = Val{true}(), stol = 0, ntol = Inf, kwargs...)
@@ -228,6 +306,7 @@ Construct the default ODE algorithm with the stiff branch selected first.
 This is useful when a problem is expected to be stiff but can still benefit from
 automatic switching. The nonstiff branch contains `Tsit5` and `Vern7`; the stiff
 branch contains `Rosenbrock23`, `Rodas5P`, and `FBDF` variants.
+See [Default algorithm](@ref) for sparse Jacobian handling and linear solver options.
 
 # Keywords
 
