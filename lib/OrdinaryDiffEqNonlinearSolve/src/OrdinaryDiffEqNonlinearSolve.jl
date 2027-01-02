@@ -1,12 +1,12 @@
 module OrdinaryDiffEqNonlinearSolve
 
 using ADTypes: ADTypes, AutoForwardDiff, AutoFiniteDiff
-using SparseArrays: AbstractSparseMatrix, nonzeros
+using SparseArrays: AbstractSparseMatrix, issparse, nonzeros
 using CommonSolve: init, solve, solve!, step!
 
 import SciMLBase
 import SciMLBase: remake
-using SciMLOperators: update_coefficients!
+using SciMLOperators: isconstant, update_coefficients!
 using SciMLBase: DAEFunction, DEIntegrator, NonlinearFunction, NonlinearProblem,
     NonlinearLeastSquaresProblem, LinearProblem, ODEProblem, DAEProblem,
     get_tmp_cache, ReturnCode,
@@ -34,7 +34,7 @@ using NonlinearSolveBase:
 using MuladdMacro: @muladd
 using FastBroadcast: @..
 import FastClosures: @closure
-using LinearAlgebra: UniformScaling, UpperTriangular, givens, cond, dot, lmul!, axpy!,
+using LinearAlgebra: lu, issuccess, UniformScaling, UpperTriangular, givens, cond, dot, lmul!, axpy!,
     I, rmul!, norm, mul!, ldiv!
 import LinearAlgebra
 import ArrayInterface: ArrayInterface
