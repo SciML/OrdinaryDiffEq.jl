@@ -28,17 +28,19 @@ function _init_homotopy_nonlinear_cache(prob, alg, abstol, verbose)
 end
 
 function homotopy_odenlf(ztmp, z, p, λ)
-    tmp, ustep, γ, α, tstep, k, invγdt, method, _p, dt, f, nf = p
+    tmp, ustep, γ, α, tstep, k, invγdt, method, _p, dt, f, mass_matrix, nf = p
     nf[] += 1
     return _compute_homotopy_rhs!(
-        tmp, ztmp, ustep, γ, α, tstep, k, invγdt, method, _p, dt, λ, f, z
+        tmp, ztmp, ustep, γ, α, tstep, k, invγdt, method, _p, dt, λ, f, z, mass_matrix
     )[1]
 end
 
 function homotopy_oopodenlf(z, p, λ)
-    tmp, γ, α, tstep, invγdt, method, _p, dt, f, nf = p
+    tmp, γ, α, tstep, invγdt, method, _p, dt, f, mass_matrix, nf = p
     nf[] += 1
-    return _compute_homotopy_rhs(tmp, γ, α, tstep, invγdt, method, _p, dt, λ, f, z)[1]
+    return _compute_homotopy_rhs(
+        tmp, γ, α, tstep, invγdt, method, _p, dt, λ, f, z, mass_matrix
+    )[1]
 end
 
 # Unlike `_compute_rhs`, the homotopy residuals are kept in `u` units (the `1/(γ dt)`
@@ -47,9 +49,8 @@ end
 # residual norm with an absolute tolerance, and the `1/(γ dt)`-scaled residuals sit at
 # `~|u|/(γ dt)`, far above any fixed tolerance floating point can reach for small `dt`.
 function _compute_homotopy_rhs(
-        tmp, γ, α, tstep, invγdt, method::MethodType, p, dt, λ, f::F, z
+        tmp, γ, α, tstep, invγdt, method::MethodType, p, dt, λ, f::F, z, mass_matrix
     ) where {F}
-    mass_matrix = f.mass_matrix
     if method === COEFFICIENT_MULTISTEP
         # The continuation solver may hand `z` as a view into its augmented `(u, λ)`
         # vector; materialize it so wrapped functions (AutoSpecialize) and user code
@@ -75,9 +76,9 @@ function _compute_homotopy_rhs(
 end
 
 function _compute_homotopy_rhs!(
-        tmp, ztmp, ustep, γ, α, tstep, k, invγdt, method::MethodType, p, dt, λ, f, z
+        tmp, ztmp, ustep, γ, α, tstep, k, invγdt, method::MethodType, p, dt, λ, f, z,
+        mass_matrix
     )
-    mass_matrix = f.mass_matrix
     if method === COEFFICIENT_MULTISTEP
         # See the out-of-place method: `z` can be a view into the continuation
         # solver's augmented vector, so evaluate `f` on the dense `ustep` buffer.
@@ -118,6 +119,10 @@ function nlsolve!(
     (; z, tmp, ztmp, γ, α, method, alg) = nlsolver
     nlcache = nlsolver.cache
     f = nlsolve_f(integrator)
+    # `nlsolve_f` returns `f1` for a split IMEX problem, whose own mass matrix is the
+    # identity even when the wrapper carries `M`. Take `M` from the original function,
+    # matching the functional iteration.
+    mass_matrix = get_mass_matrix(integrator.f)
 
     nlcache.invγdt = inv(dt * γ)
     nlcache.tstep = t + nlsolver.c * dt
@@ -130,10 +135,12 @@ function nlsolve!(
         # For the DIRK form the λ = 0 anchor solution is exactly `z = 0`; the multistep
         # form is linear at λ = 0 but not trivial, so keep the method's predictor there.
         u0 = method === COEFFICIENT_MULTISTEP ? copyto!(ztmp, z) : fill!(ztmp, false)
-        nlp_params = (tmp, ustep, γ, α, tstep, k, invγdt, method, p, dt, f, nlcache.nf)
+        nlp_params = (
+            tmp, ustep, γ, α, tstep, k, invγdt, method, p, dt, f, mass_matrix, nlcache.nf,
+        )
     else
         u0 = method === COEFFICIENT_MULTISTEP ? z : zero(z)
-        nlp_params = (tmp, γ, α, tstep, invγdt, method, p, dt, f, nlcache.nf)
+        nlp_params = (tmp, γ, α, tstep, invγdt, method, p, dt, f, mass_matrix, nlcache.nf)
     end
     # The residual is in `u` units, so the integrator's absolute tolerance sets its
     # natural convergence scale; κ tightens it like the Newton κ⋅tol criterion.
@@ -159,7 +166,9 @@ function nlsolve!(
     if iip
         copyto!(z, sol.u)
     else
-        nlsolver.z = sol.u
+        # `sol.u` aliases the continuation cache iterate, which the next stage
+        # reuses. Keep a distinct value so earlier IMEX stage results stay intact.
+        nlsolver.z = copy(sol.u)
     end
 
     if SciMLBase.successful_retcode(sol.retcode)
