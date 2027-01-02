@@ -24,7 +24,9 @@ end
     (; cache) = nlsolver
 
     cache.invγdt = inv(dt * nlsolver.γ)
-    cache.tstep = integrator.t + nlsolver.c * dt
+    cache.tstep = _stage_time(
+        integrator.t + nlsolver.c * dt, integrator.t, nlsolver.c, integrator.dt
+    )
 
     nothing
 end
@@ -38,7 +40,9 @@ end
     (; weight) = cache
 
     cache.invγdt = inv(dt * nlsolver.γ)
-    cache.tstep = integrator.t + nlsolver.c * dt
+    cache.tstep = _stage_time(
+        integrator.t + nlsolver.c * dt, integrator.t, nlsolver.c, integrator.dt
+    )
     calculate_residuals!(
         weight, fill!(weight, one(eltype(u))), uprev, u,
         opts.abstol, opts.reltol, opts.internalnorm, t
@@ -55,7 +59,9 @@ function initialize!(
     (; z, tmp, ztmp, γ, α, iter, cache, method, alg) = nlsolver
     dt = _stage_dt(dt, γ)
     cache.invγdt = inv(dt * nlsolver.γ)
-    cache.tstep = integrator.t + nlsolver.c * dt
+    cache.tstep = _stage_time(
+        integrator.t + nlsolver.c * dt, integrator.t, nlsolver.c, integrator.dt
+    )
 
     (; ustep, tstep, k, invγdt) = cache
     # A no-init cache has no `stats` (SimpleNonlinearSolve builds every solution with
@@ -117,7 +123,9 @@ function initialize!(
     dt = _stage_dt(dt, γ)
 
     cache.invγdt = inv(dt * nlsolver.γ)
-    cache.tstep = integrator.t + nlsolver.c * dt
+    cache.tstep = _stage_time(
+        integrator.t + nlsolver.c * dt, integrator.t, nlsolver.c, integrator.dt
+    )
 
     if cache.weight !== nothing
         weight = cache.weight

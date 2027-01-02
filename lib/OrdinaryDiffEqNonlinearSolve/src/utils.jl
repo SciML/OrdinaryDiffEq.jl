@@ -138,6 +138,14 @@ get_new_W!(nlcache::NonlinearSolveCache)::Bool = nlcache.new_W
 get_W(nlsolver::AbstractNLSolver) = get_W(nlsolver.cache)
 get_W(nlcache::Union{NLNewtonCache, NLNewtonConstantCache}) = nlcache.W
 
+# A wrapped in-place `f` only accepts `typeof(t)`, so on a rational grid a floating-point
+# stage time is rounded to a short rational. The step endpoint stays exact.
+_stage_time(tstage, t, c, dt) = tstage
+function _stage_time(tstage::AbstractFloat, t::Rational{T}, c, dt) where {T}
+    isone(c) && return t + dt
+    return rationalize(T, tstage; tol = sqrt(eps(typeof(tstage))) * abs(dt))
+end
+
 _W_γdt_init(t, dt, γ) = oftype(t, dt)
 _W_γdt_init(t::Rational, dt, γ::AbstractFloat) = oftype(γ, dt)
 

@@ -287,7 +287,12 @@ function SDIRK2(;
 end
 
 @doc SDIRK_docstring(
-    "An SDIRK method.",
+    """
+    A two-stage, second-order, L-stable SDIRK method. Its coefficients are irrational, so
+    the state must be floating-point. On a `Rational` time grid the saved times stay exact
+    and the first stage time is rounded to a nearby rational. With a non-identity mass
+    matrix, dense output is only first-order accurate on the first step.
+    """,
     "SDIRK22";
     references = "@techreport{kennedy2016diagonally,
     title={Diagonally implicit Runge-Kutta methods for ordinary differential equations. A review},

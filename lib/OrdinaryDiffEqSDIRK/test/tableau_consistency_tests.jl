@@ -1,5 +1,6 @@
 using OrdinaryDiffEqSDIRK
-using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg
+using OrdinaryDiffEqNonlinearSolve: HomotopyNonlinearSolveAlg, NLAnderson, NLFunctional,
+    NLNewton, NonlinearSolveAlg
 using Test
 
 const SDIRK = OrdinaryDiffEqSDIRK
@@ -37,19 +38,6 @@ const SDIRK = OrdinaryDiffEqSDIRK
         @test sol.u[end] ≈ big"0.5" atol = big"1e-55" rtol = 0
     end
 
-    for rational_alg in (alg, SDIRK22(nlsolve = NonlinearSolveAlg()))
-        for prob in (
-                ODEProblem((u, p, t) -> t, 0.0, (0 // 1, 2 // 5000)),
-                ODEProblem((du, u, p, t) -> (du .= t), [0.0], (0 // 1, 2 // 5000)),
-            )
-            sol = solve(prob, rational_alg; dt = 1 // 5000, adaptive = false)
-            @test SciMLBase.successful_retcode(sol)
-            @test eltype(sol.t) == Rational{Int}
-            @test sol.t == [0 // 1, 1 // 5000, 2 // 5000]
-            @test first(sol.u[end]) ≈ 8.0e-8 atol = 1.0e-15
-        end
-    end
-
     stiff_prob = ODEProblem((u, p, t) -> -10000u, 1.0, (0.0, 1.0))
     stiff_sol = solve(stiff_prob, alg; dt = 1.0, reltol = 1.0e-6, abstol = 1.0e-8)
     @test stiff_sol.stats.naccept < 100
@@ -65,6 +53,60 @@ const SDIRK = OrdinaryDiffEqSDIRK
     @test limited_integrator.cache.step_limiter! === limiter
     solve!(limited_integrator)
     @test limiter_calls[] == 4
+end
+
+@testset "SDIRK22 on rational time grids" begin
+    backends = (
+        NLNewton(), NonlinearSolveAlg(), NLFunctional(), NLAnderson(),
+        HomotopyNonlinearSolveAlg(),
+    )
+    # Two steps of the tableau applied to u' = g(t).
+    γ = 1 - 1 / sqrt(big(2))
+    quadrature(g, h) = sum(n -> h * ((1 - γ) * g((n + γ) * h) + γ * g((n + 1) * h)), 0:1)
+
+    for nlsolve in backends, (g, dt) in ((identity, 1 // 10008), (t -> t^2, 1 // 5000))
+        for prob in (
+                ODEProblem((u, p, t) -> g(t), 0.0, (0 // 1, 2dt)),
+                ODEProblem((du, u, p, t) -> (du .= g(t)), [0.0], (0 // 1, 2dt)),
+            )
+            sol = solve(prob, SDIRK22(; nlsolve); dt, adaptive = false)
+            @test SciMLBase.successful_retcode(sol)
+            @test eltype(sol.t) == Rational{Int}
+            @test sol.t == [0 // 1, dt, 2dt]
+            @test first(sol.u[end]) ≈ quadrature(g, big(dt)) rtol = 1.0e-7
+        end
+    end
+
+    stage_times = Rational{Int}[]
+    predictor = (uprev, p, t, dt) -> (push!(stage_times, t); uprev)
+    prob = ODEProblem((u, p, t) -> t, 0.0, (0 // 1, 1 // 5))
+    solve(prob, SDIRK22(nlsolve = NLNewton(; predictor)); dt = 1 // 10, adaptive = false)
+    @test stage_times[2:2:end] == [1 // 10, 1 // 5]
+    @test stage_times[1:2:end] ≈ [γ / 10, (1 + γ) / 10] rtol = 1.0e-7
+
+    # A float stop time has a power-of-two denominator.
+    sol = solve(
+        ODEProblem((u, p, t) -> -u, 1.0, (0 // 1, 1 // 1)), SDIRK22();
+        dt = 1 // 8, adaptive = false, tstops = [0.3]
+    )
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.t[end] == 1
+
+    decay!(du, u, p, t) = (du .= p[1] .* u)
+    for nlsolve in backends
+        u0 = [1.0]
+        prob = ODEProblem(decay!, u0, (0 // 1, 1 // 1), [-1.0])
+        kwargs = (; dt = 1 // 4, adaptive = false, tstops = [3 // 8])
+        integrator = init(prob, SDIRK22(; nlsolve); kwargs...)
+        solve!(integrator)
+        integrator.p[1] = -5.0
+        reinit!(integrator)
+        solve!(integrator)
+        fresh = solve(remake(prob; p = [-5.0]), SDIRK22(; nlsolve); kwargs...)
+        @test integrator.sol.t == fresh.t
+        @test integrator.sol.u == fresh.u
+        @test u0 == [1.0]
+    end
 end
 
 all_algs = [

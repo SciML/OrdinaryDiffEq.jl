@@ -321,14 +321,12 @@ the seed rather than the diverged iterate.
 """
 apply_predictor!(::AbstractNLSolver, integrator::SciMLBase.DEIntegrator) = nothing
 
-_predictor_time(t, c, dt) = t + c * dt
-_predictor_time(t::Rational, c::AbstractFloat, dt) = oftype(t, t + c * dt)
-
 function apply_predictor!(nlsolver::NLSolver{<:Any, false}, integrator::SciMLBase.DEIntegrator)
     pred = stage_predictor(nlsolver.alg)
     pred === nothing && return nothing
     (; uprev, p, t, dt) = integrator
-    upred = pred(uprev, p, _predictor_time(t, nlsolver.c, dt), dt)
+    tstage = _stage_time(t + nlsolver.c * dt, t, nlsolver.c, dt)
+    upred = pred(uprev, p, tstage, dt)
     nlsolver.z = _z_of_stage_guess(nlsolver, integrator, upred)
     return nothing
 end
@@ -339,7 +337,8 @@ function apply_predictor!(nlsolver::NLSolver{<:Any, true}, integrator::SciMLBase
     (; uprev, p, t, dt) = integrator
     # `ztmp` is the next-iterate buffer; before the iteration it is scratch.
     upred = nlsolver.ztmp
-    pred(upred, uprev, p, _predictor_time(t, nlsolver.c, dt), dt)
+    tstage = _stage_time(t + nlsolver.c * dt, t, nlsolver.c, dt)
+    pred(upred, uprev, p, tstage, dt)
     _z_of_stage_guess!(nlsolver, integrator, upred)
     return nothing
 end
