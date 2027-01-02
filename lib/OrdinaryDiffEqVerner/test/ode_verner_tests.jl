@@ -138,6 +138,250 @@ let dt = 0.25
     @test iip.u[end][1] ≈ oop.u[end] rtol = 1.0e-10
 end
 
+let ts = range(0.0, 4.0, length = 81)
+    for prob in (prob_oop, prob_iip), alg in (RKV76IIa(), RKV76IIa(lazy = Val{false}()))
+        sol = solve(prob, alg; dt = 0.25, adaptive = false)
+        @test maximum(abs(first(sol(t)) - exp(-t)) for t in ts) < 1.0e-10
+        @test maximum(abs(first(sol(t, Val{1})) + exp(-t)) for t in ts) < 1.0e-9
+        @test maximum(abs(first(sol(t, Val{2})) - exp(-t)) for t in ts) < 1.0e-8
+        @test maximum(abs(first(sol(t, Val{3})) + exp(-t)) for t in ts) < 1.0e-6
+        sol = solve(prob, alg; abstol = 1.0e-10, reltol = 1.0e-10, saveat = 0.3)
+        @test maximum(abs(first(sol.u[i]) - exp(-sol.t[i])) for i in eachindex(sol.t)) < 1.0e-9
+    end
+end
+
+let ts = range(0.0, 4.0, length = 81)
+    for prob in (prob_oop, prob_iip)
+        sol = solve(prob, RKV76IIa(lazy = Val{false}()); dt = 0.25, adaptive = false)
+        stripped = SciMLBase.strip_solution(sol)
+        @test all(stripped(t) == sol(t) for t in ts)
+        @test all(stripped(t, Val{1}) == sol(t, Val{1}) for t in ts)
+        @test all(stripped(t, Val{3}; idxs = 1) == sol(t, Val{3}; idxs = 1) for t in ts)
+    end
+end
+
+let f = (u, p, t) -> 1.0e305 * (8t - 0.069) * (8t - 1)
+    oop = ODEProblem(f, 0.0, (0.0, 0.125))
+    iip = ODEProblem((du, u, p, t) -> (du[1] = f(u, p, t)), [0.0], (0.0, 0.125))
+    for prob in (oop, iip), alg in (RKV76IIa(), RKV76IIa(lazy = Val{false}()))
+        sol = solve(prob, alg; dt = 0.125, adaptive = false)
+        @test first(sol(0.0625, Val{3})) ≈ 1.28e307 rtol = 1.0e-8
+        @test first(sol(0.0625, Val{3}; idxs = 1)) ≈ 1.28e307 rtol = 1.0e-8
+        sol = solve(remake(prob; tspan = (0.0, 1.0e-3)), alg; dt = 1.0e-3, adaptive = false)
+        @test first(sol(5.0e-4, Val{2})) ≈ -8.488e305 rtol = 1.0e-8
+    end
+end
+
+let prob = ODEProblem((du, u, p, t) -> (du .= -u), [1.0], (0.0, 2.0))
+    eager = RKV76IIa(lazy = Val{false}())
+    for alg in (
+            RKV76IIa(), eager, OrdinaryDiffEqCore.CompositeAlgorithm((Vern6(), eager), _ -> 1),
+            OrdinaryDiffEqCore.CompositeAlgorithm((Vern6(), eager), _ -> 2),
+        )
+        integrator = init(prob, alg; abstol = 1.0e-10, reltol = 1.0e-10)
+        step!(integrator, 1.0, true)
+        resize!(integrator, 2)
+        integrator.u[2] = integrator.u[1]
+        derivative_discontinuity!(integrator, true)
+        sol = solve!(integrator)
+        @test SciMLBase.successful_retcode(sol)
+        @test maximum(abs.(sol.u[end] .- exp(-2.0))) < 1.0e-10
+        @test abs(sol(1.5)[2] - exp(-1.5)) < 1.0e-10
+    end
+end
+
+struct RKVScalar <: Number
+    value::Float64
+end
+
+Base.zero(::Type{RKVScalar}) = RKVScalar(0.0)
+Base.one(::Type{RKVScalar}) = 1.0
+Base.oneunit(::Type{RKVScalar}) = RKVScalar(1.0)
+Base.abs(x::RKVScalar) = abs(x.value)
+Base.:+(x::RKVScalar, y::RKVScalar) = RKVScalar(x.value + y.value)
+Base.:-(x::RKVScalar, y::RKVScalar) = RKVScalar(x.value - y.value)
+Base.:*(x::RKVScalar, a::Union{Int, Float64}) = RKVScalar(x.value * a)
+Base.:*(a::Union{Int, Float64}, x::RKVScalar) = x * a
+Base.:/(x::RKVScalar, a::Float64) = RKVScalar(x.value / a)
+Base.muladd(a::Union{Int, Float64}, x::RKVScalar, y::RKVScalar) =
+    RKVScalar(muladd(a, x.value, y.value))
+Base.muladd(x::RKVScalar, a::Union{Int, Float64}, y::RKVScalar) = muladd(a, x, y)
+
+@testset "RKV76IIa dense interpolation" begin
+    @testset "Constant slopes in the state precision" begin
+        unit_rate(u, p, t) = one.(u)
+        unit_rate!(du, u, p, t) = (fill!(du, one(eltype(u))); nothing)
+        for (F, step) in ((Float16, 0.25), (Float32, 0.25), (Float64, 0.001)),
+                f in (unit_rate, unit_rate!), lazy in (true, false)
+            dt = F(step)
+            t = dt * F(0.375)
+            prob = ODEProblem(f, F[0], (zero(F), dt))
+            sol = solve(prob, RKV76IIa(; lazy); dt, adaptive = false)
+            @test SciMLBase.interp_summary(sol.interp) == "specialized 7th order interpolation"
+            out = similar(prob.u0)
+            for (order, expected) in ((Val{0}, t), (Val{1}, one(F)), (Val{2}, zero(F)), (Val{3}, zero(F)))
+                @test sol(t, order) isa Vector{F}
+                @test only(sol(t, order)) == expected
+                @test sol(t, order; idxs = 1) === expected
+                sol(out, t, order)
+                @test only(out) == expected
+                sol(out, t, order; idxs = [1])
+                @test only(out) == expected
+            end
+        end
+    end
+
+    @testset "Float16 third derivatives" begin
+        unit_rate(u, p, t) = one.(u)
+        unit_rate!(du, u, p, t) = (fill!(du, one(eltype(u))); nothing)
+        for (dt, θ) in ((Float16(0.25), Float16(0.9375)), (Float16(0.0038), Float16(0.5))),
+                f in (unit_rate, unit_rate!), lazy in (true, false)
+            t = θ * dt
+            prob = ODEProblem(f, Float16[0], (Float16(0), dt))
+            sol = solve(prob, RKV76IIa(; lazy); dt, adaptive = false)
+            @test only(sol(t, Val{3})) === Float16(0)
+            @test sol(t, Val{3}; idxs = 1) === Float16(0)
+            out = similar(prob.u0)
+            sol(out, t, Val{3})
+            @test only(out) === Float16(0)
+            sol(out, t, Val{3}; idxs = [1])
+            @test only(out) === Float16(0)
+            @test sol(Float32(t), Val{3}; idxs = 1) === 0.0f0
+        end
+    end
+
+    @testset "Custom scalar first derivative" begin
+        unit_rate(u, p, t) = RKVScalar(1.0)
+        unit_rate!(du, u, p, t) = (du[1] = RKVScalar(1.0); nothing)
+        for (f, u0) in ((unit_rate, RKVScalar(0.0)), (unit_rate!, [RKVScalar(0.0)])),
+                lazy in (true, false)
+            prob = ODEProblem(f, u0, (0.0, 0.25))
+            sol = solve(
+                prob, RKV76IIa(; lazy); dt = 0.25, adaptive = false,
+                abstol = 1.0e-6, reltol = 1.0e-6, internalnorm = (u, t) -> maximum(abs, u)
+            )
+            slope = first(sol(0.17, Val{1}))
+            @test slope isa RKVScalar
+            @test slope.value ≈ 1.0 atol = 1.0e-9 rtol = 0
+            slope = sol(0.17, Val{1}; idxs = 1)
+            @test slope isa RKVScalar
+            @test slope.value ≈ 1.0 atol = 1.0e-9 rtol = 0
+        end
+    end
+
+    @testset "Limited endpoint" begin
+        unit_rate(u, p, t) = one.(u)
+        unit_rate!(du, u, p, t) = (du .= 1; nothing)
+        limit!(u, integrator, p, t) = (u .= min.(u, 0.15); nothing)
+        for f in (unit_rate, unit_rate!), lazy in (true, false)
+            prob = ODEProblem(f, [0.0], (0.0, 0.25))
+            sol = solve(
+                prob, RKV76IIa(; lazy); dt = 0.25, adaptive = false,
+                step_limiter = limit!
+            )
+            @test sol.u[end] == [0.15]
+            @test sol(sol.t[end]) == sol.u[end]
+            @test sol(prevfloat(sol.t[end])) ≈ sol.u[end] atol = eps(0.15) rtol = 0
+            t = 0.125
+            @test only(sol(t)) ≈ 0.075 atol = 1.0e-13
+            @test only(sol(t, Val{1})) ≈ 0.4 atol = 1.0e-13
+            @test only(sol(t, Val{2})) ≈ 0.0 atol = 1.0e-13
+            @test only(sol(t, Val{3})) ≈ 76.8 atol = 1.0e-11
+        end
+    end
+end
+
+@testset "RKV76IIa interpolation stages" begin
+    @testset "Accepted stages" begin
+        decay(u, p, t) = -u
+        decay!(du, u, p, t) = (du .= -u; nothing)
+        alg = RKV76IIa(lazy = false)
+        for (f, u0) in ((decay, 1.0), (decay!, [1.0]))
+            prob = ODEProblem(f, u0, (0.0, 2.0))
+            sol = solve(
+                prob, alg; dt = 2.0, abstol = 1.0e-10, reltol = 1.0e-10,
+                controller = OrdinaryDiffEqCore.PIDController(0.7, -0.4, 0.0)
+            )
+            @test SciMLBase.successful_retcode(sol)
+            @test sol.stats.nreject > 0
+            @test sol.stats.naccept > 0
+            for (lo, hi) in zip(sol.t, @view sol.t[2:end])
+                t = (lo + hi) / 2
+                @test first(sol(t)) ≈ exp(-t) atol = 1.0e-9 rtol = 0
+            end
+
+            sol = solve(
+                remake(prob; tspan = (0.0, 0.5)), alg;
+                dt = 0.5, dtmin = 0.5, force_dtmin = true, abstol = 1.0e-16, reltol = 1.0e-16
+            )
+            @test SciMLBase.successful_retcode(sol)
+            @test sol.stats.naccept == 1
+            @test first(sol(0.25)) ≈ exp(-0.25) atol = 1.0e-9 rtol = 0
+        end
+    end
+
+    @testset "Selected components" begin
+        coupled(u, p, t) = [u[2], 0.0]
+        coupled!(du, u, p, t) = (du[1] = u[2]; du[2] = 0.0; nothing)
+        cb = ContinuousCallback((u, t, integrator) -> t - 0.15, _ -> nothing)
+        for f in (coupled, coupled!), idxs in (1, [1]),
+                alg in (RKV76IIa(), OrdinaryDiffEqCore.CompositeAlgorithm((Vern6(), RKV76IIa()), _ -> 2)),
+                callback in (nothing, cb)
+            prob = ODEProblem(f, [1.0, 2.0], (0.0, 0.5))
+            sol = solve(
+                prob, alg; dt = 0.25, adaptive = false, dense = true,
+                save_idxs = idxs, callback
+            )
+            @test sol(0.125) ≈ (idxs isa Int ? 1.25 : [1.25]) atol = 1.0e-13
+            @test sol(0.125, Val{1}) ≈ (idxs isa Int ? 2.0 : [2.0]) atol = 1.0e-13
+        end
+    end
+
+    @testset "History across resize" begin
+        unit_rate!(du, u, p, t) = (du .= 1; nothing)
+        function grow!(integrator)
+            resize!(integrator, 2)
+            integrator.u[2] = integrator.u[1] + 1
+            return nothing
+        end
+        cb = DiscreteCallback((u, t, integrator) -> t == 0.5, grow!)
+        prob = ODEProblem(unit_rate!, [0.0], (0.0, 1.0))
+        for alg in (
+                RKV76IIa(), RKV76IIa(lazy = false),
+                OrdinaryDiffEqCore.CompositeAlgorithm((Vern6(), RKV76IIa()), _ -> 2),
+            )
+            sol = solve(prob, alg; dt = 0.25, adaptive = false, callback = cb)
+            @test SciMLBase.successful_retcode(sol)
+            @test sol(0.125) ≈ [0.125] atol = 1.0e-13
+            @test sol(0.625) ≈ [0.625, 1.625] atol = 1.0e-13
+        end
+    end
+
+    @testset "Interleaved lazy intervals" begin
+        interleave = Ref(false)
+        function decay!(du, u, p, t)
+            du .= -u
+            interleave[] && yield()
+            return nothing
+        end
+        prob = ODEProblem(decay!, [1.0], (0.0, 0.5))
+        serial = solve(prob, RKV76IIa(); dt = 0.25, adaptive = false)
+        ts = (0.125, 0.375)
+        expected = map(serial, ts)
+        sol = solve(prob, RKV76IIa(); dt = 0.25, adaptive = false)
+        interleave[] = true
+        first_query, second_query = @sync begin
+            first_query = @async sol(ts[1])
+            second_query = @async sol(ts[2])
+            (first_query, second_query)
+        end
+        interleave[] = false
+        @test fetch(first_query) == expected[1]
+        @test fetch(second_query) == expected[2]
+        @test map(sol, ts) == expected
+    end
+end
+
 # -------------------------------------------------------------
 ### Backward solve lazy interpolation dt sign regression test
 # Tests that lazy interpolation during a backward solve produces correct results.
