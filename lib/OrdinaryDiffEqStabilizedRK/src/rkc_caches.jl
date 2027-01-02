@@ -24,6 +24,8 @@ end
     atmp::uNoUnitsType
     fsalfirst::rateType
     k::rateType
+    dense_first::rateType
+    dense_last::rateType
     constantcache::C
 end
 
@@ -44,7 +46,10 @@ function alg_cache(
     recursivefill!(atmp, false)
     fsalfirst = zero(rate_prototype)
     k = zero(rate_prototype)
-    return ROCK2Cache(u, uprev, uᵢ₋₁, tmp, atmp, fsalfirst, k, constantcache)
+    return ROCK2Cache(
+        u, uprev, uᵢ₋₁, tmp, atmp, fsalfirst, k,
+        calck ? zero(rate_prototype) : fsalfirst, calck ? zero(rate_prototype) : k, constantcache
+    )
 end
 
 function alg_cache(

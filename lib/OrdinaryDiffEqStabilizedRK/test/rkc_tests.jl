@@ -658,3 +658,109 @@ end
         @test maximum(abs, only.(sol.u) .- growth_exact.(sol.t)) < 0.02
     end
 end
+
+@testset "ROCK2 dense output on stiff decay" begin
+    decay(u, λ, t) = -λ * u
+    function decay!(du, u, λ, t)
+        @. du = -λ * u
+        return nothing
+    end
+    λ = 1000.0
+    u0 = 1.0e-8
+    grid = (0.125, 0.25, 0.5, 0.75, 0.875)
+    for f in (decay, decay!)
+        prob = ODEProblem(f, [u0], (0.0, 1.0), λ)
+        sol = solve(prob, ROCK2(); dt = 1.0, adaptive = false)
+        @test SciMLBase.successful_retcode(sol)
+        @test abs(only(sol.u[end]) - u0 * exp(-λ)) < u0
+        for t in grid
+            @test abs(only(sol(t)) - u0 * exp(-λ * t)) < u0
+        end
+        sampled = solve(prob, ROCK2(); dt = 1.0, adaptive = false, saveat = collect(grid))
+        @test SciMLBase.successful_retcode(sampled)
+        for (t, u) in zip(sampled.t, sampled.u)
+            @test u ≈ sol(t) atol = eps(u0)
+        end
+    end
+
+    prob = ODEProblem(decay!, [u0], (0.0, 2.0), λ)
+    integrator = init(prob, ROCK2(); dt = 1.0, adaptive = false, dense = true)
+    step!(integrator)
+    sol = integrator.sol
+    first_step = lastindex(sol.k)
+    slopes = copy.(sol.k[first_step])
+    midpoint = only(sol(0.5))
+
+    step!(integrator)
+    @test sol.t == [0.0, 1.0, 2.0]
+    @test sol.k[end] != slopes
+    @test sol.k[first_step] == slopes
+    @test only(sol(0.5)) == midpoint
+end
+
+@testset "ROCK2 endpoint derivative at a continuous event" begin
+    rhs_calls = Ref(0)
+    function rhs(u, p, t)
+        rhs_calls[] += 1
+        return [t, 0.0]
+    end
+    function rhs!(du::Vector{Float64}, u, p, t)
+        rhs_calls[] += 1
+        du[1] = t
+        du[2] = 0
+        return nothing
+    end
+    storage = zeros(4)
+    du_view = view(storage, 2:3)
+    function affect!(integrator)
+        nf0 = integrator.stats.nf
+        calls0 = rhs_calls[]
+        @test get_du(integrator) ≈ [0.5, 0.0]
+        @test integrator.stats.nf - nf0 == rhs_calls[] - calls0
+        nf1 = integrator.stats.nf
+        calls1 = rhs_calls[]
+        du = similar(integrator.u)
+        get_du!(du, integrator)
+        @test du ≈ [0.5, 0.0]
+        @test integrator.stats.nf - nf1 == rhs_calls[] - calls1
+        fill!(storage, -1.0)
+        nf2 = integrator.stats.nf
+        calls2 = rhs_calls[]
+        get_du!(du_view, integrator)
+        @test du_view ≈ [0.5, 0.0]
+        @test first(storage) == last(storage) == -1.0
+        @test integrator.stats.nf - nf2 == rhs_calls[] - calls2
+        integrator.u[2] = du_view[1]
+        return nothing
+    end
+    callback = ContinuousCallback((u, t, integrator) -> t - 0.5, affect!)
+    full = ODEFunction{true, SciMLBase.FullSpecialize}(rhs!)
+    for f in (rhs!, rhs, full), stages in (3, 10), tstops in (Float64[], [0.5])
+        rhs_calls[] = 0
+        prob = ODEProblem(f, zeros(2), (0.0, 2.0))
+        alg = ROCK2(min_stages = stages, max_stages = stages)
+        sol = solve(prob, alg; dt = 1.0, adaptive = false, callback, tstops)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.u[end][2] ≈ 0.5
+    end
+end
+
+@testset "ROCK2 dense output preserves resolved slow derivative on mixed-scale Float32" begin
+    for λ in (1.0f5, 1.0f6)
+        rhs(u, p, t) = Float32[1.0f0, -λ * u[2]]
+        function rhs!(du, u, p, t)
+            du[1] = 1.0f0
+            du[2] = -λ * u[2]
+            return nothing
+        end
+        ts = λ == 1.0f5 ? (0.0f0, 5.0f-5, 1.0f-4) : (0.0f0, 1.0f-4)
+        for f in (rhs, rhs!)
+            prob = ODEProblem(f, Float32[2048.0f0, 1.0f-8], (0.0f0, 1.0f-4))
+            sol = solve(prob, ROCK2(); dt = 1.0f-4, adaptive = false, dense = true)
+            @test SciMLBase.successful_retcode(sol)
+            for t in ts
+                @test sol(t, Val{1})[1] ≈ 1.0f0 atol = 1.0f-6
+            end
+        end
+    end
+end

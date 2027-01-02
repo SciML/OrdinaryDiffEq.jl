@@ -93,6 +93,12 @@ function SciMLBase.reeval_internals_due_to_modification!(
     return
 end
 
+@inline function _needs_du_reevaluation(integrator::ODEIntegrator)
+    return integrator.reeval_fsal && !integrator.isdae &&
+        integrator.sol.prob isa SciMLBase.AbstractODEProblem &&
+        _is_identity_massmatrix(_mass_matrix_for_init(integrator.f))
+end
+
 @inline function SciMLBase.get_du(integrator::ODEIntegrator)
     isdiscretecache(integrator.cache) &&
         error("Derivatives are not defined for this stepper.")
@@ -100,6 +106,10 @@ end
             !get_current_has_stiff_interpolation(integrator.alg, integrator.cache)
         # Special stiff interpolations do not store the
         # right value in fsallast
+        if _needs_du_reevaluation(integrator)
+            increment_nf!(integrator.stats, 1)
+            return _get_du_fallback(integrator, integrator.fsallast)
+        end
         integrator.fsallast
     elseif isempty(integrator.k)
         # Before cache initialization, k is empty and interpolation
@@ -110,14 +120,14 @@ end
     end
 end
 
-@inline function _get_du_fallback(integrator::ODEIntegrator)
+@inline function _get_du_fallback(integrator::ODEIntegrator, prototype = integrator.u)
     return if integrator.isdae
         error(
             "get_du is not available for DAE problems before the first step. " *
                 "The derivative is not initialized until the solver has taken a step."
         )
     elseif isinplace(integrator.sol.prob)
-        du = similar(integrator.u)
+        du = recursivecopy(prototype)
         integrator.f(du, integrator.u, integrator.p, integrator.t)
         du
     else
@@ -135,6 +145,10 @@ end
                 !get_current_has_stiff_interpolation(integrator.alg, integrator.cache)
             # Special stiff interpolations do not store the
             # right value in fsallast
+            if _needs_du_reevaluation(integrator)
+                increment_nf!(integrator.stats, 1)
+                return out .= _get_du_fallback(integrator, integrator.fsallast)
+            end
             out .= integrator.fsallast
         elseif isempty(integrator.k)
             # Before cache initialization, k is empty and interpolation
