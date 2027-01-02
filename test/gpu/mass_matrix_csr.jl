@@ -97,6 +97,33 @@ end
     @test Array(sol.u[end]) ≈ fill(exp(-0.4), 2) rtol = 1.0e-6
 end
 
+# The automatic first step solves with the mass matrix, so it is the one of `u' = M⁻¹ f(u)`
+@testset "Automatic first step with a nonsingular CUDA mass matrix" begin
+    function rhs!(du, u, A, t)
+        mul!(du, A, u)
+        return nothing
+    end
+    function jac!(J, u, A, t)
+        copyto!(J, A)
+        return nothing
+    end
+    M = [2.0 1.0; 0.0 4.0]
+    A = [-1.0 0.0; 0.0 -2.0]
+    alg = FBDF(linsolve = LUFactorization())
+    kwargs = (; abstol = 1.0e-8, reltol = 1.0e-8, save_everystep = false)
+    prob = ODEProblem(
+        ODEFunction{true}(rhs!; mass_matrix = CuArray(M), jac = jac!),
+        CuArray(ones(2)), (0.0, 0.5), CuArray(M * A)
+    )
+    prob_identity = ODEProblem(
+        ODEFunction{true}(rhs!; jac = jac!), CuArray(ones(2)), (0.0, 0.5), CuArray(A)
+    )
+    @test init(prob, alg; kwargs...).dt ≈ init(prob_identity, alg; kwargs...).dt
+    sol = solve(prob, alg; kwargs...)
+    @test SciMLBase.successful_retcode(sol)
+    @test Array(sol.u[end]) ≈ exp.([-0.5, -1.0]) rtol = 1.0e-6
+end
+
 @testset "CUDA CSR storage layouts" begin
     raw(Ti, ptr, col, val) = CuSparseMatrixCSR{Float64, Ti}(
         CuArray(Ti.(ptr)), CuArray(Ti.(col)), CuArray(Float64.(val)), (2, 2)
