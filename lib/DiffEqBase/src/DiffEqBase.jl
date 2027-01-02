@@ -27,7 +27,7 @@ using FastBroadcast: @.., Serial, Threaded
 import RecursiveArrayTools
 import TruncatedStacktraces
 
-using Setfield: Setfield, @set, @set!
+using Accessors: @set, @reset, setproperties
 
 
 import Markdown

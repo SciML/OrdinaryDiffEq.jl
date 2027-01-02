@@ -7,6 +7,34 @@ import OrdinaryDiffEqCore: alg_autodiff
 import LinearAlgebra: Diagonal
 import SparseArrays: nonzeros, nzrange, rowvals, spzeros, SparseMatrixCSC, AbstractSparseMatrix
 
+# Traverse stored entries and the contiguous gaps between them to avoid a sparse
+# lookup for every element of the dense Newton matrix.
+function OrdinaryDiffEqDifferentiation.jacobian2W!(
+        W::Matrix, mass_matrix::SparseMatrixCSC{<:AbstractFloat}, dtgamma::Number, J::Matrix
+    )::Nothing
+    @boundscheck axes(W) == axes(J) == axes(mass_matrix) ||
+        throw(DimensionMismatch("W: $(axes(W)), J: $(axes(J)), mass matrix: $(axes(mass_matrix))"))
+    invdtgamma = inv(dtgamma)
+    zero_shift = -zero(eltype(mass_matrix))
+    rows = rowvals(mass_matrix)
+    values = nonzeros(mass_matrix)
+    @inbounds for j in axes(W, 2)
+        start = 1
+        for k in nzrange(mass_matrix, j)
+            row = Int(rows[k])
+            @simd for i in start:(row - 1)
+                W[i, j] = muladd(zero_shift, invdtgamma, J[i, j])
+            end
+            W[row, j] = muladd(-values[k], invdtgamma, J[row, j])
+            start = row + 1
+        end
+        @simd for i in start:size(W, 1)
+            W[i, j] = muladd(zero_shift, invdtgamma, J[i, j])
+        end
+    end
+    return nothing
+end
+
 # Override the sparse checking functions
 OrdinaryDiffEqDifferentiation.is_sparse(::AbstractSparseMatrix) = true
 OrdinaryDiffEqDifferentiation.is_sparse_csc(::SparseMatrixCSC) = true
@@ -390,6 +418,26 @@ function _assemble_sparse_W!(W, mass_matrix, shift, J, combine)
         copyto!(W, rebuilt)
     end
     return nothing
+end
+
+# Sparse index-1 LHL elimination currently densifies coupled algebraic blocks.
+function OrdinaryDiffEqDifferentiation._has_coupled_algebraic_block(
+        J_u::SparseMatrixCSC, J_du
+    )
+    diag_zero = BitVector(iszero(J_du[i, i]) for i in axes(J_du, 2))
+    any(diag_zero) || return false
+    rows = rowvals(J_u)
+    vals = nonzeros(J_u)
+    for j in axes(J_u, 2)
+        diag_zero[j] || continue
+        for k in nzrange(J_u, j)
+            i = rows[k]
+            if i != j && !iszero(vals[k]) && diag_zero[i]
+                return true
+            end
+        end
+    end
+    return false
 end
 
 end
