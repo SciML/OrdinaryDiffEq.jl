@@ -38,8 +38,9 @@ an explicit algorithm for an ODE problem.
 
 `DefaultODEAlgorithm` starts with explicit nonstiff methods and switches to stiff
 methods when stiffness is detected. It chooses among `Tsit5`, `Vern7`,
-`Rosenbrock23`, `Rodas5P`, and `FBDF`, using Krylov-based `FBDF` for larger stiff
-systems.
+`Rosenbrock23`, `Rodas5P`, and `FBDF`. For stiff systems above 500 states, `FBDF` uses
+`LinearSolve.jl`'s default linear solver when a `SparseMatrixCSC` Jacobian prototype
+is provided, and matrix-free `KrylovJL_GMRES` otherwise.
 
 # Keywords
 
@@ -152,13 +153,13 @@ function nonstiffchoice(reltol)
     return Int(x)
 end
 
-function stiffchoice(reltol, len, mass_matrix)
-    x = if len > MEDIUMSIZE
+function stiffchoice(reltol, len, f)
+    x = if len > MEDIUMSIZE && !(f.jac_prototype isa SparseMatrixCSC)
         DefaultSolverChoice.KrylovFBDF
     elseif len > SMALLSIZE
         DefaultSolverChoice.FBDF
     else
-        if reltol < LOW_TOL || !_is_identity_massmatrix(mass_matrix)
+        if reltol < LOW_TOL || !_is_identity_massmatrix(f.mass_matrix)
             DefaultSolverChoice.Rodas5P
         else
             DefaultSolverChoice.Rosenbrock23
@@ -181,7 +182,7 @@ function default_autoswitch(AS::AutoSwitchCache, integrator)
         AS.is_stiffalg = AS.stiffalgfirst ||
             !_is_identity_massmatrix(integrator.f.mass_matrix)
         AS.current = if AS.is_stiffalg
-            stiffchoice(reltol, len, integrator.f.mass_matrix)
+            stiffchoice(reltol, len, integrator.f)
         else
             nonstiffchoice(reltol)
         end
@@ -202,7 +203,7 @@ function default_autoswitch(AS::AutoSwitchCache, integrator)
     elseif (!AS.is_stiffalg && AS.count > AS.maxstiffstep)
         integrator.dt = dt * AS.dtfac
         AS.is_stiffalg = true
-        AS.current = stiffchoice(reltol, len, integrator.f.mass_matrix)
+        AS.current = stiffchoice(reltol, len, integrator.f)
     elseif (AS.is_stiffalg && AS.count < -AS.maxnonstiffstep)
         integrator.dt = dt / AS.dtfac
         AS.is_stiffalg = false
@@ -227,7 +228,9 @@ Construct the default ODE algorithm with the stiff branch selected first.
 
 This is useful when a problem is expected to be stiff but can still benefit from
 automatic switching. The nonstiff branch contains `Tsit5` and `Vern7`; the stiff
-branch contains `Rosenbrock23`, `Rodas5P`, and `FBDF` variants.
+branch contains `Rosenbrock23`, `Rodas5P`, and `FBDF` (using `LinearSolve.jl`'s
+default linear solver, or matrix-free `KrylovJL_GMRES` above 500 states when no
+`SparseMatrixCSC` Jacobian prototype is provided).
 
 # Keywords
 

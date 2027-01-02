@@ -13,6 +13,7 @@ import ADTypes: AutoFiniteDiff
 import DiffEqBase
 import LinearSolve
 using EnumX: EnumX
+using SparseArrays: SparseMatrixCSC
 
 import SciMLBase
 
