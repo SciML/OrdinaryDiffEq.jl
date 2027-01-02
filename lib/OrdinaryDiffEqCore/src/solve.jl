@@ -1681,7 +1681,11 @@ function can_save_discrete(partition, integ, phase)
     # representable step can span half a clock period or more.
     phase === :initialize && i == 1 && t isa AbstractFloat || return false
     scheduled == nextfloat(t, Int(integ.tdir)) || return false
-    2 * abs(scheduled - t) < abs(step(times)) || return false
+    # A zero-step singleton has no neighboring tick to confuse with this one.
+    period = step(times)
+    if !(iszero(period) && length(times) == 1)
+        2 * abs(scheduled - t) < abs(period) || return false
+    end
     return isempty(integ.opts.tstops) || first(integ.opts.tstops) != integ.tdir * scheduled
 end
 

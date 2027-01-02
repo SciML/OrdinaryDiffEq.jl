@@ -180,6 +180,8 @@ end
 @testset "reinit! with fixed clocks" begin
     @testset "An unscheduled rounded first tick" for (times, tspan) in (
             (0.8:0.1:0.8, (0.7 + 0.1, 1.0)), (0.8:-0.1:0.8, (nextfloat(0.8), 0.5)),
+            (range(0.8, 0.8; length = 1), (0.7 + 0.1, 1.0)),
+            (range(0.8, 0.8; length = 1), (nextfloat(0.8), 0.5)),
         )
         prob = save_discretes_test_prob(; clock = (p, span) -> times, tspan)
         cb = DiscreteCallback(
