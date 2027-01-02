@@ -87,6 +87,44 @@ end
     ) broken = callback_jacobian_broken
 end
 
+function repeat_nudge_rhs!(du, u, p, t)
+    du[1] = p[1]
+    return
+end
+
+repeat_nudge_condition(t) = (t - 0.5) * (t - 0.502) * (t - 0.506)
+
+function repeat_nudge_affect!(integrator)
+    integrator.u[1] += integrator.p[2]
+    return
+end
+
+repeat_nudge_cb = ContinuousCallback(
+    (u, t, integrator) -> repeat_nudge_condition(t), repeat_nudge_affect!
+)
+
+function repeat_nudge_final_state(p)
+    prob = ODEProblem(repeat_nudge_rhs!, [0.0], (0.0, 1.0), p)
+    sol = solve(
+        prob, Tsit5(); dt = 0.5, adaptive = false,
+        callback = repeat_nudge_cb, save_everystep = false
+    )
+    return sol.u[end]
+end
+
+# The time-only roots are parameter-independent, so the three events add `3p[2]`
+# to the linear solution `p[1]t` and give an exact Jacobian.
+@testset "Enzyme repeat-nudge callback jacobian" begin
+    p_nudge = [1.0, 2.0]
+    @test repeat_nudge_final_state(p_nudge) ≈ [7.0]
+    ad = DI.jacobian(
+        repeat_nudge_final_state,
+        AutoEnzyme(mode = Enzyme.set_runtime_activity(Enzyme.Forward)),
+        p_nudge
+    )
+    @test ad ≈ [1.0 3.0]
+end
+
 function test_f2(
         p, sensealg = ForwardDiffSensitivity(), controller = nothing,
         alg = Tsit5()
