@@ -71,8 +71,10 @@
         else
             J = calc_J(integrator, nlsolver.cache)
         end
-        Jf = add_split_f2_action(J * ftmp, integrator, ftmp, J)
-        Ed = dt * (dt * Jf) / 2
+        Ed = dt * (dt * J * ftmp) / 2
+        if lacks_f2_derivative(f, J)
+            Ed += f2_drift_error(f, ftmp, uprev, p, t, dt)
+        end
 
         if cache isa ISSEMConstantCache
             K = @.. uprev + dt * ftmp
@@ -165,13 +167,17 @@ end
         if has_Wfact(f)
             # This means the Jacobian was never computed!
             f.jac(J, uprev, p, t)
+        elseif J isa AbstractSciMLOperator
+            SciMLBase.update_coefficients!(J, uprev, p, t)
         else
             calc_J!(J, integrator, nlsolver.cache)
         end
 
         mul!(vec(z), J, vec(tmp))
-        add_split_f2_action!(z, integrator, tmp, J, k, dz, nlsolver.ztmp)
         @.. k = dt * dt * z / 2
+        if lacks_f2_derivative(f, J)
+            add_f2_drift_error!(k, f, tmp, uprev, p, t, dt, z, dz)
+        end
         # k is Ed
         # dz is En
 

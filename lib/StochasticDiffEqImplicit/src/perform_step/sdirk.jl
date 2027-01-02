@@ -101,9 +101,10 @@
             J = calc_J(integrator, nlsolver.cache)
         end
 
-        J = nlsolver.cache.J
-        Jf = add_split_f2_action(_reshape(J * _vec(ftmp), axes(ftmp)), integrator, ftmp, J)
-        Ed = dt * dt * Jf / 2
+        Ed = _reshape(dt * dt * (nlsolver.cache.J * _vec(ftmp)) / 2, axes(ftmp))
+        if lacks_f2_derivative(f, nlsolver.cache.J)
+            Ed += f2_drift_error(f, ftmp, uprev, p, t, dt)
+        end
         if cache isa Union{ImplicitEMConstantCache, ImplicitEulerHeunConstantCache}
             En = mil_correction
         else
@@ -247,8 +248,10 @@ end
         end
 
         mul!(vec(z), J, vec(fsalfirst))
-        add_split_f2_action!(z, integrator, fsalfirst, J, nlsolver.ztmp, dz, tmp)
         @.. k = dt * dt * z / 2
+        if lacks_f2_derivative(f, J)
+            add_f2_drift_error!(k, f, fsalfirst, uprev, p, t, dt, z, dz)
+        end
 
         # k is Ed
         # dz is En
