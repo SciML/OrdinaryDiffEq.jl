@@ -24,11 +24,11 @@ DiffEqBase = {path = "../DiffEqBase"}
 
 [compat]
 SciMLTesting = "2.8"
-DiffEqBase = "7"
+DiffEqBase = "7.5"
 FastBroadcast = "1.3, 2"
 LinearAlgebra = "1.10"
 MuladdMacro = "0.2.4"
-OrdinaryDiffEqCore = "4"
+OrdinaryDiffEqCore = "4.22"
 Pkg = "1"
 Reexport = "1.2.2"
 SciMLBase = "3.39"
