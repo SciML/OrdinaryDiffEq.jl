@@ -52,7 +52,7 @@ function DiffEqBase.savevalues!(
     if OrdinaryDiffEqCore.get_EEst(integrator) isa AbstractFloat
         if ode_integrator.t != integrator.t
             scale = max(abs(integrator.t), abs(ode_integrator.t), abs(ode_integrator.tprev))
-            # Match the nominal snap budget in modify_dt_for_tstops!.
+            # Allow clock-scale roundoff when reconciling the DDE clock with its history clock.
             tol = 100 * eps(scale)
             if integrator.t isa AbstractFloat && isfinite(scale)
                 # Allow for the four rounded sums and differences in the tstop comparison,

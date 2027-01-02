@@ -29,9 +29,10 @@ import DiffEqBase: SciMLBase
     prob = ODEProblem(decay!, [1.0], (0.0, 1.0))
     @test SciMLBase.successful_retcode(solve(prob, GlobalRichardson(Rodas5P()); dt = 0.01))
     # The two other wrappers also complete a solve with an implicit inner solver.
-    @test SciMLBase.successful_retcode(
-        solve(prob, GlobalErrorEstimation(Rodas5P(); gtol = 1.0e-5))
-    )
+    error_sol = solve(prob, GlobalErrorEstimation(Rodas5P(); gtol = 1.0e-5))
+    @test SciMLBase.successful_retcode(error_sol)
+    @test error_sol.t[end] == 1.0
+    @test error_sol.u[end][1] ≈ exp(-1.0) atol = 1.0e-5
     # ReverseDiffVJP keeps the test on the outer trait wrapper. The default EnzymeVJP takes
     # about 16 minutes to compile through the Rodas5P interpolation.
     adjoint_sol = solve(

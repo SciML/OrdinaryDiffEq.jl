@@ -1,6 +1,14 @@
 using OrdinaryDiffEqCore, OrdinaryDiffEqTsit5, Test
 using OrdinaryDiffEqCore: fix_dt_at_bounds!
 using OrdinaryDiffEqCore.DiffEqBase: timedepentdtmin
+import SciMLBase
+
+mutable struct BoundsOnlyIntegrator{Options} <: SciMLBase.DEIntegrator{Nothing, false, Float64, Float64}
+    t::Float64
+    dt::Float64
+    tdir::Int
+    opts::Options
+end
 
 # `fix_dt_at_bounds!` clamps |dt| into [dtmin, dtmax]. `timedepentdtmin` returns a
 # positive magnitude, so the lower clamp for a backward solve has to compare
@@ -17,6 +25,18 @@ using OrdinaryDiffEqCore.DiffEqBase: timedepentdtmin
             fix_dt_at_bounds!(integ)
             @test abs(integ.dt) >= dtmin
             @test signbit(integ.dt) == signbit(integ.tdir)
+        end
+    end
+
+    @testset "bounds hook on external integrators" begin
+        for tdir in (1, -1), adaptive in (true, false)
+            opts = (; dtmin = 0.05, dtmax = tdir * 0.2, adaptive)
+            integ = BoundsOnlyIntegrator(0.0, tdir * 0.3, tdir, opts)
+            fix_dt_at_bounds!(integ)
+            @test integ.dt == opts.dtmax
+            integ.dt = tdir * 0.01
+            fix_dt_at_bounds!(integ)
+            @test integ.dt == tdir * opts.dtmin
         end
     end
 
