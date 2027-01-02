@@ -44,6 +44,23 @@ Reset the noise process `W` to its initial state for a fresh integration with st
 `dt` (used by `reinit!`). No-op when `W` is `nothing`.
 """
 reinit_noise!(::Nothing, dt) = nothing
+"""
+    setup_noise_next_step!(integrator)
+
+Prepare the pending noise increments of `integrator` for a first step of size
+`integrator.dt`, as the SDE/RODE solver sublibs do at the end of `__init`. Called when
+the first step size is chosen in `reinit!` or, after it was deferred, before the first
+step. No-op by default.
+"""
+setup_noise_next_step!(integrator) = nothing
+"""
+    supports_deferred_initdt(integrator) -> Bool
+
+Whether `__init` and `reinit!` may defer the automatic choice of the first step size of
+`integrator` to its first step. Integrators with noise processes need
+[`setup_noise_next_step!`](@ref) for that, so they opt in by extending this function.
+"""
+supports_deferred_initdt(integrator) = isnothing(_get_W(integrator))
 
 # Noise field accessors — safe for any integrator type.
 # ODEIntegrator has W/P/sqdt; other integrators (DDEIntegrator) don't.
@@ -333,9 +350,7 @@ function _singular_retry_cannot_advance(integrator)
 end
 
 function SciMLBase.check_error(integrator::ODEIntegrator)
-    if integrator.sol.retcode ∉ (ReturnCode.Success, ReturnCode.Default)
-        return integrator.sol.retcode
-    end
+    may_step(integrator) || return integrator.sol.retcode
     step_accepted = !hasproperty(integrator, :accept_step) || integrator.accept_step
     if integrator.singular_stepfail && !step_accepted &&
             integrator.opts.adaptive && _singular_retry_cannot_advance(integrator)
