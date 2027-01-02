@@ -99,3 +99,115 @@ end
         end
     end
 end
+
+@testset "Rosenbrock32 dense output reaches the accepted state" begin
+    f(u, p, t) = -u
+    f!(du, u, p, t) = (du .= .-u; nothing)
+    for rhs in (f, f!), dt in (0.4, -0.4)
+        u0 = [1.0, 2.0]
+        s = solve(ODEProblem(rhs, u0, (0.0, dt)), Rosenbrock32(); dt, adaptive = false, dense = true)
+        @test SciMLBase.successful_retcode(s)
+        @test s.t == [0.0, dt]
+        near = dt > 0 ? prevfloat(dt) : nextfloat(dt)
+        slope_t = 0.65dt
+        δ = 1.0e-5
+        vals = similar(u0)
+        subset = zeros(1)
+        s(vals, near)
+        s(subset, near; idxs = [2])
+        @test s(near) ≈ s.u[end] rtol = 2.0e-14
+        @test s(near; idxs = 2) ≈ s.u[end][2] rtol = 2.0e-14
+        @test vals ≈ s.u[end] rtol = 2.0e-14
+        @test only(subset) ≈ s.u[end][2] rtol = 2.0e-14
+        fd = (s(slope_t + δ) - s(slope_t - δ)) / (2δ)
+        s(vals, slope_t, Val{1})
+        s(subset, slope_t, Val{1}; idxs = [2])
+        @test s(slope_t, Val{1}) ≈ fd rtol = 1.0e-9
+        @test s(slope_t, Val{1}; idxs = 2) ≈ fd[2] rtol = 1.0e-9
+        @test vals ≈ fd rtol = 1.0e-9
+        @test only(subset) ≈ fd[2] rtol = 1.0e-9
+        @test s(slope_t) ≈ exp(-slope_t) .* u0 rtol = 1.5e-2
+        @test s(slope_t, Val{1}) ≈ -exp(-slope_t) .* u0 rtol = 1.0e-2
+    end
+end
+
+@testset "Rosenbrock32 dense slopes below state spacing" begin
+    unit_rate(u, p, t) = one.(u)
+    unit_rate!(du, u, p, t) = (fill!(du, one(eltype(du))); nothing)
+    for f in (unit_rate, unit_rate!), (u0, dt) in ((Float32[1, 2], 1.0f-8), ([1.0e8, 2.0e8], 1.0e-9))
+        prob = ODEProblem(f, u0, (zero(dt), dt))
+        sol = solve(prob, Rosenbrock32(); dt, adaptive = false, dense = true)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t == [zero(dt), dt]
+        @test sol.u[end] == u0
+
+        midpoint = dt / 2
+        slopes = similar(u0)
+        subset = similar(u0, 1)
+        sol(slopes, midpoint, Val{1})
+        sol(subset, midpoint, Val{1}; idxs = [2])
+        @test all(isone, sol(midpoint, Val{1}))
+        @test isone(sol(midpoint, Val{1}; idxs = 1))
+        @test all(isone, slopes)
+        @test isone(only(subset))
+
+        callback = ContinuousCallback(
+            (u, t, integrator) -> integrator(t, Val{1}; idxs = 1) - one(dt) / 2,
+            terminate!
+        )
+        triggered = solve(prob, Rosenbrock32(); dt, adaptive = false, dense = true, callback)
+        @test triggered.retcode == SciMLBase.ReturnCode.Success
+        @test triggered.t[end] == dt
+
+        stop = ContinuousCallback((u, t, integrator) -> t - midpoint, terminate!)
+        truncated = solve(prob, Rosenbrock32(); dt, adaptive = false, dense = true, callback = stop)
+        @test truncated.retcode == SciMLBase.ReturnCode.Terminated
+        @test truncated.t[end] == midpoint
+        @test all(isone, truncated(truncated.t[end] / 2, Val{1}))
+    end
+end
+
+@testset "Rosenbrock32 preserves the polynomial when a callback truncates a step" begin
+    e = eps(Float32)
+    rate(t) = e * (1.0f0 - 0.04f0 * t)
+    f(u, p, t) = [rate(t)]
+    f!(du, u, p, t) = (fill!(du, rate(t)); nothing)
+
+    for rhs in (f, f!), dt in (1.0f0, -1.0f0)
+        u0 = Float32[1]
+        prob = ODEProblem(rhs, u0, (0.0f0, dt))
+        full = solve(prob, Rosenbrock32(); dt, adaptive = false, dense = true)
+        event_time = 0.51f0 * dt
+        midpoint = event_time / 2
+        slope = Ref(NaN32)
+        function affect!(i)
+            slope[] = i(midpoint, Val{1}; idxs = 1) / e
+            if slope[] > 1.5f0
+                terminate!(i)
+            else
+                SciMLBase.derivative_discontinuity!(i, false)
+            end
+        end
+        callback = ContinuousCallback((u, t, i) -> (t - event_time) / dt, affect!)
+        sol = solve(prob, Rosenbrock32(); dt, adaptive = false, dense = true, callback)
+        @test slope[] ≈ rate(midpoint) / e atol = 0.02f0
+        @test sol.retcode == SciMLBase.ReturnCode.Success
+        @test sol.t[end] == dt
+
+        # Force post-affect reevaluation as well and keep both sides of a state jump.
+        function jump!(i)
+            i.u[1] += 1.0f0
+            return nothing
+        end
+        jump = ContinuousCallback((u, t, i) -> (t - event_time) / dt, jump!)
+        jumped = solve(prob, Rosenbrock32(); dt, adaptive = false, dense = true, callback = jump)
+        @test jumped.retcode == SciMLBase.ReturnCode.Success
+        @test jumped(event_time; continuity = :left) == full(event_time)
+        @test jumped(event_time; continuity = :right) == full(event_time) .+ 1.0f0
+        @test jumped(midpoint) == full(midpoint)
+        @test jumped(midpoint, Val{1}; idxs = 1) ≈ full(midpoint, Val{1}; idxs = 1) rtol = 8eps(Float32)
+        buffer = similar(u0)
+        jumped(buffer, midpoint, Val{1}; idxs = [1])
+        @test buffer ≈ full(midpoint, Val{1}) rtol = 8eps(Float32)
+    end
+end

@@ -196,7 +196,7 @@ end
 @cache mutable struct Rosenbrock32Cache{
         uType, rateType, uNoUnitsType, JType, WType,
         TabType, TFType, UFType, F, JCType, GCType,
-        RTolType, A, AV, StepLimiter, StageLimiter, JRType,
+        RTolType, A, AV, StepLimiter, StageLimiter, JRType, TimeType, DtType,
     } <: RosenbrockMutableCache
     u::uType
     uprev::uType
@@ -229,6 +229,8 @@ end
     step_limiter!::StepLimiter
     stage_limiter!::StageLimiter
     jac_reuse::JRType
+    dense_t::TimeType
+    dense_dt::DtType
 end
 
 function alg_cache(
@@ -357,7 +359,7 @@ function alg_cache(
         grad_config, reltol, alg, algebraic_vars, alg.step_limiter!, alg.stage_limiter!,
         _make_jac_reuse_state(
             zero(dt), alg.max_jac_age, J, zero(rate_prototype), W
-        )
+        ), t, zero(dt)
     )
 end
 
@@ -399,7 +401,7 @@ function alg_cache(
     )
 end
 
-struct Rosenbrock32ConstantCache{T, TF, UF, JType, WType, F, AD, JRType} <:
+mutable struct Rosenbrock32ConstantCache{T, TF, UF, JType, WType, F, AD, JRType, RateType, TimeType, DtType} <:
     RosenbrockConstantCache
     c₃₂::T
     d::T
@@ -410,6 +412,10 @@ struct Rosenbrock32ConstantCache{T, TF, UF, JType, WType, F, AD, JRType} <:
     linsolve::F
     autodiff::AD
     jac_reuse::JRType
+    dense₁::RateType
+    dense₂::RateType
+    dense_t::TimeType
+    dense_dt::DtType
 end
 
 function alg_cache(
@@ -432,7 +438,7 @@ function alg_cache(
         tab.c₃₂, tab.d, tf, uf, J, W, linsolve, alg_autodiff(alg),
         _make_jac_reuse_state(
             dtgamma_seed, alg.max_jac_age, J, zero(rate_prototype), W
-        )
+        ), zero(rate_prototype), zero(rate_prototype), t, zero(dt)
     )
 end
 
