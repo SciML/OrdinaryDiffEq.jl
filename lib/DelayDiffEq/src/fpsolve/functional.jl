@@ -156,6 +156,8 @@ end
 
 ## resize!
 
+Base.resize!(::FPFunctionalConstantCache, ::Int) = nothing
+
 function Base.resize!(fpcache::FPFunctionalCache, i::Int)
     resize!(fpcache.atmp, i)
     resize!(fpcache.dz, i)
