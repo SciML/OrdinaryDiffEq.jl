@@ -250,6 +250,66 @@ for solver in (Rodas4, Rodas4P, Rodas5, Rodas5P, FBDF, QNDF)
     @test maximum(sol - refsol) < 1.0e-11
 end
 
+@testset "QNDF near-equilibrium initial conditions" begin
+    for i in 1:19, ulps in (-8, -1, 1, 8)
+        u = copy(res.u)
+        u[i] = nextfloat(u[i], ulps)
+        prob = ODEProblem(f, u, (0, 20.0), deepcopy(p_inv))
+        refprob = ODEProblem(f, copy(u), (0, 20.0), deepcopy(p_inv))
+        ref = solve(
+            refprob, Rodas4(), saveat = 0.1, callback = cb, tstops = [1.0],
+            reltol = 1.0e-12, abstol = 1.0e-17, initializealg = BrownFullBasicInit()
+        )
+        sol = solve(
+            prob, QNDF(), saveat = 0.1, callback = cb, tstops = [1.0],
+            reltol = 1.0e-14, abstol = 1.0e-14, initializealg = BrownFullBasicInit()
+        )
+        @test ref.retcode == ReturnCode.Success
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t[end] == 20.0
+        @test sol.t == ref.t
+        @test maximum(abs, Array(sol) - Array(ref)) < 1.0e-11
+    end
+end
+
+@testset "QNDF equilibrium invariant" begin
+    # Zero-RHS equilibrium f(u,p,t) = -(u-p) with u0 = p. The exact solution is
+    # the constant p. At this state scale and fixed step, the pre-fix residual
+    # form accumulates round-off drift (~3.6e-12), while the fixed form
+    # preserves the equilibrium exactly.
+    p_eq = fill(1.0e4, 5)
+    f_eq(u, p, t) = -(u .- p)
+    function f_eq!(du, u, p, t)
+        du .= -(u .- p)
+        return nothing
+    end
+
+    prob_oop = ODEProblem(f_eq, copy(p_eq), (0.0, 1.0), p_eq)
+    sol_oop = solve(prob_oop, QNDF(), dt = 0.1, adaptive = false, save_everystep = false)
+    @test sol_oop.retcode == ReturnCode.Success
+    @test sol_oop.u[end] ≈ p_eq atol = 1.0e-14
+
+    prob_iip = ODEProblem(f_eq!, copy(p_eq), (0.0, 1.0), p_eq)
+    sol_iip = solve(prob_iip, QNDF(), dt = 0.1, adaptive = false, save_everystep = false)
+    @test sol_iip.retcode == ReturnCode.Success
+    @test sol_iip.u[end] ≈ p_eq atol = 1.0e-14
+
+    M_eq = diagm(fill(2.0, 5))
+    f_eq_M = ODEFunction(f_eq, mass_matrix = M_eq)
+    prob_M = ODEProblem(f_eq_M, copy(p_eq), (0.0, 1.0), p_eq)
+    sol_M = solve(prob_M, QNDF(), dt = 0.1, adaptive = false, save_everystep = false)
+    @test sol_M.retcode == ReturnCode.Success
+    @test sol_M.u[end] ≈ p_eq atol = 1.0e-14
+
+    f_eq!_M = ODEFunction{true}(f_eq!, mass_matrix = M_eq)
+    prob_iip_M = ODEProblem(f_eq!_M, copy(p_eq), (0.0, 1.0), p_eq)
+    sol_iip_M = solve(
+        prob_iip_M, QNDF(), dt = 0.1, adaptive = false, save_everystep = false
+    )
+    @test sol_iip_M.retcode == ReturnCode.Success
+    @test sol_iip_M.u[end] ≈ p_eq atol = 1.0e-14
+end
+
 function hardstop!(du, u, p, t)
     pm, pg = p
     y, f_wall, dy = u
