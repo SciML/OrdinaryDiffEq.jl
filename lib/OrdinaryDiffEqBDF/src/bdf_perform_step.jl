@@ -1288,6 +1288,7 @@ function initialize!(integrator, cache::FBDFConstantCache{max_order}) where {max
 
     derivative_discontinuity = integrator.derivative_discontinuity
     integrator.derivative_discontinuity = true
+    cache.terkm2 = cache.terkm1 = cache.terk = cache.terkp1 = one(cache.terk)
     reinitFBDF!(integrator, cache)
     integrator.derivative_discontinuity = derivative_discontinuity
     return
@@ -1536,6 +1537,7 @@ function initialize!(integrator, cache::FBDFCache{max_order}) where {max_order}
 
     derivative_discontinuity = integrator.derivative_discontinuity
     integrator.derivative_discontinuity = true
+    cache.terkm2 = cache.terkm1 = cache.terk = cache.terkp1 = one(cache.terk)
     reinitFBDF!(integrator, cache)
     integrator.derivative_discontinuity = derivative_discontinuity
     return

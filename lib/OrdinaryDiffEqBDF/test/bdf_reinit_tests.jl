@@ -100,3 +100,22 @@ end
     solve!(integ)
     test_matches_fresh(integ, fresh, 1.0, 0.0, 10.0, 1.0, tol)
 end
+
+# A step rejected at order 1, here right after the switch into FBDF, sizes the retry from
+# an error estimate that this order does not compute.
+kick!(du, u, p, t) = (du[1] = 1000 * ((t >= 5) - u[1]); nothing)
+kick(u, p, t) = [1000 * ((t >= 5) - u[1])]
+
+@testset "reinit! restarts the error estimates of a composite FBDF member: inplace=$iip" for iip in (true, false)
+    choice(integrator) = integrator.t < 4 ? 1 : 2
+    composite() = OrdinaryDiffEqCore.CompositeAlgorithm((Rodas5P(), FBDF()), choice)
+    prob = ODEProblem(iip ? kick! : kick, [1.0], (0.0, 10.0))
+    fresh = solve(prob, composite(); TOLS...)
+    integ = init(prob, composite(); TOLS...)
+    solve!(integ)
+    reinit!(integ)
+    solve!(integ)
+    @test integ.sol.retcode == ReturnCode.Success
+    @test integ.sol.t == fresh.t
+    @test integ.sol.u == fresh.u
+end
