@@ -29,9 +29,6 @@ import TruncatedStacktraces
 
 using Accessors: @set, @reset
 
-
-import Markdown
-
 using FastClosures: @closure
 
 import FunctionWrappersWrappers
