@@ -872,7 +872,7 @@ function get_concrete_problem(prob, isadapt; alg = nothing, defer_callback_erasu
     p = get_concrete_p(prob, kwargs)
     tspan = get_concrete_tspan(prob, isadapt, kwargs, p)
     u0 = get_concrete_u0(prob, isadapt, tspan[1], kwargs)
-    tspan = promote_tspan_tstops(tspan, effective_tstops(prob, kwargs), kwargs)
+    tspan = promote_tspan_tstops(tspan, effective_tstops(prob, kwargs), kwargs, p)
     u0_promote = promote_u0(u0, p, tspan[1])
     tspan_promote = promote_tspan(u0_promote, p, tspan, prob, kwargs)
     f_promote, p_promote = _promote_f(
@@ -929,7 +929,7 @@ function get_concrete_problem(prob::DAEProblem, isadapt; alg = nothing, defer_ca
     u0 = get_concrete_u0(prob, isadapt, tspan[1], kwargs)
     du0 = get_concrete_du0(prob, isadapt, tspan[1], kwargs)
 
-    tspan = promote_tspan_tstops(tspan, effective_tstops(prob, kwargs), kwargs)
+    tspan = promote_tspan_tstops(tspan, effective_tstops(prob, kwargs), kwargs, p)
     u0_promote = promote_u0(u0, p, tspan[1])
     du0_promote = promote_u0(du0, p, tspan[1])
     tspan_promote = promote_tspan(u0_promote, p, tspan, prob, kwargs)
@@ -981,6 +981,7 @@ end
 # Most are extensions
 promote_tspan(u0, p, tspan, prob, kwargs) = _promote_tspan(tspan, kwargs)
 promote_tspan_tstops(tspan, tstops, kwargs) = tspan
+promote_tspan_tstops(tspan, tstops, kwargs, p) = tspan
 
 function effective_tstops(prob, kwargs)
     haskey(kwargs, :tstops) && return kwargs[:tstops]
