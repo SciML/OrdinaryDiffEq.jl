@@ -6,7 +6,7 @@ using CommonSolve: init, solve, solve!, step!
 
 import SciMLBase
 import SciMLBase: remake
-using SciMLOperators: update_coefficients!
+using SciMLOperators: update_coefficients!, isconvertible
 using SciMLBase: DAEFunction, DEIntegrator, NonlinearFunction, NonlinearProblem,
     NonlinearLeastSquaresProblem, LinearProblem, ODEProblem, DAEProblem,
     get_tmp_cache, ReturnCode,
@@ -35,7 +35,7 @@ using MuladdMacro: @muladd
 using FastBroadcast: @..
 import FastClosures: @closure
 using LinearAlgebra: UniformScaling, UpperTriangular, givens, cond, dot, lmul!, axpy!,
-    I, rmul!, norm, mul!, ldiv!
+    I, rmul!, norm, mul!, ldiv!, opnorm
 import LinearAlgebra
 import ArrayInterface: ArrayInterface
 import LinearSolve

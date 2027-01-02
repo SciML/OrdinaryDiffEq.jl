@@ -526,6 +526,107 @@ function residual_to_z_scale(nlsolver, isdae)
         inv(cache.invγdt)
 end
 
+matrix_norm_convertible(x::Union{AbstractMatrix, UniformScaling, Number}) = true
+matrix_norm_convertible(x::AbstractSciMLOperator) = isconvertible(x)
+matrix_norm_convertible(x) = false
+
+# Norm of a matrix-like object when it is already concrete or cheaply concretized.
+# `nothing` means matrix-free, not zero.
+function zero_update_matrix_scale(A)
+    A isa AbstractMatrix && return opnorm(A, 1)
+    A isa UniformScaling && return abs(A.λ)
+    A isa Number && return abs(A)
+    if A isa AbstractSciMLOperator && isconvertible(A)
+        Amat = convert(AbstractMatrix, A)
+        Amat isa AbstractMatrix && return opnorm(Amat, 1)
+    end
+    return nothing
+end
+
+"""
+    zero_update_W_scale(W)
+
+Scale of the Newton matrix in the one-norm, or `nothing` when no part of `W`
+has a cheap concrete representation. A matrix-free `WOperator`'s scale uses
+the available mass-matrix/time and concrete-Jacobian parts of `W`.
+"""
+zero_update_W_scale(W::AbstractMatrix) = opnorm(W, 1)
+zero_update_W_scale(W::Number) = abs(W)
+zero_update_W_scale(W::UniformScaling) = abs(W.λ)
+zero_update_W_scale(::StaticWOperator) = nothing
+function zero_update_W_scale(W::WOperator)
+    if matrix_norm_convertible(W.mass_matrix) && matrix_norm_convertible(W.J)
+        Wmat = convert(AbstractMatrix, W)
+        Wmat isa AbstractMatrix && return opnorm(Wmat, 1)
+    end
+
+    scale = zero_update_matrix_scale(W.J)
+    mass_scale = zero_update_matrix_scale(W.mass_matrix)
+    if mass_scale !== nothing
+        mass_time_scale = mass_scale / abs(W.gamma)
+        scale = if scale === nothing
+            mass_time_scale
+        else
+            scale + mass_time_scale
+        end
+    end
+    return scale
+end
+function zero_update_W_scale(W::AbstractSciMLOperator)
+    isconvertible(W) || return nothing
+    Wmat = convert(AbstractMatrix, W)
+    Wmat isa AbstractMatrix || return nothing
+    return opnorm(Wmat, 1)
+end
+zero_update_W_scale(W) = nothing
+
+"""
+    zero_update_stage_unsolved(nlsolver, integrator, resid) -> Bool
+
+Whether an exactly zero in-place Newton update leaves the stage equation unsolved.
+
+`resid` is the stage residual at the iterate the update was computed from. An exactly
+zero update makes that iterate itself the candidate, so this already-computed residual
+is the candidate residual: the check needs neither another right-hand-side evaluation
+nor another product with `W`. For a concrete Newton matrix the scaling contract is the
+linearized stage equation itself: `W` is the derivative of `resid` with respect to the
+stage state, so `inv(norm(W, 1))` is the time-like scale that converts the residual to
+the size of a state correction. Applying that scalar to the solver's usual error-
+weighted residual norm makes the test dimensionless under rescaling the stage equations.
+Because `W` is the Jacobian of the same residual, that contract applies uniformly to
+ODE, mass-matrix, coefficient-multistep, and DAE stages. A singular `W` gives no
+tolerance-sized correction for any nonzero residual.
+
+A matrix-free `WOperator` exposes its mass-matrix/time coefficient without a matrix
+product. That coefficient, plus any concrete Jacobian part, is a scale reference,
+not a bound on the full matrix-free `W`: it rescales with the stage equations and
+still identifies the exactly singular direct and Krylov zero corrections this guard
+targets. Only a matrix-free
+operator with no concrete mass or Jacobian scale falls back to the stage time scaling
+already used by `residual_to_z_scale`.
+"""
+function zero_update_stage_unsolved(
+        nlsolver::NLSolver{<:NLNewton, true}, integrator, resid
+    )
+    (; uprev, t, opts) = integrator
+    (; cache, κ) = nlsolver
+    (; atmp, ustep) = cache
+    Wscale = zero_update_W_scale(cache.W)
+    isdae = nlsolve_f(integrator) isa DAEFunction
+    zscale = if Wscale === nothing
+        residual_to_z_scale(nlsolver, isdae)
+    else
+        inv(Wscale)
+    end
+    calculate_residuals!(
+        atmp, resid, uprev, ustep, opts.abstol, opts.reltol,
+        opts.internalnorm, t
+    )
+    resid_norm = opts.internalnorm(atmp, t)
+    iszero(resid_norm) && return false
+    return !(zscale * resid_norm <= κ)
+end
+
 function _update_nlsolvealg_W_oop!(nlcache, integrator, dtgamma, new_jac = true)
     if new_jac
         nlcache.J = calc_J(integrator, nlcache)
@@ -900,6 +1001,15 @@ end
         opts.internalnorm, t
     )
     ndz = opts.internalnorm(atmp, t)
+
+    # A zero update makes the current iterate the candidate. Accepting it as
+    # convergence is only sound when the already-computed residual there is small
+    # enough to represent a converged stage; a singular or otherwise invalid least-
+    # squares solve can otherwise return exactly zero with the stage unsolved.
+    if iszero(ndz) &&
+            zero_update_stage_unsolved(nlsolver, integrator, isdae ? k : ztmp)
+        return convert(eltype(atmp), Inf)
+    end
 
     # NDF and BDF are special because the truncation error is directly
     # proportional to the total displacement.
