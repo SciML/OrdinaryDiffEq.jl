@@ -40,7 +40,7 @@ prob_broken = ODEProblem(A_broken, copy(u0), (0.0, 1.0))
 sol_broken = solve(prob_broken, LinearExponential(krylov = :adaptive))(1.0)
 @test isapprox(sol_broken, sol_analytic, rtol = 1.0e-6)
 
-# u' = A(t)u solvers
+# u' = A(u)u solvers
 function update_func!(A, u, p, t)
     A[1, 1] = 0
     A[2, 1] = sin(u[1])
@@ -57,14 +57,16 @@ test_setup = Dict(:alg => Vern9(), :reltol => 1.0e-14, :abstol => 1.0e-14)
 sim = analyticless_test_convergence(dts, prob, RKMK2(), test_setup)
 @test sim.𝒪est[:l2] ≈ 2 atol = 0.2
 
+# Over long time spans the global error of the fourth order methods on this operator is
+# dominated by an h^5 term, so their order is measured over a short one.
 A = MatrixOperator(ones(2, 2); update_func!)
-prob = ODEProblem(A, ones(2), (0, 30.0))
+prob = ODEProblem(A, ones(2), (0, 5.0))
 sol1 = solve(prob, Vern9(), dt = 1 / 4)
 sol2 = solve(prob, RKMK4(), dt = 1 / 4)
-dts = (0.38) .^ (6:-1:1)
+dts = 1 ./ 2 .^ (8:-1:5)
 test_setup = Dict(:alg => Vern9(), :reltol => 1.0e-14, :abstol => 1.0e-14)
 sim = analyticless_test_convergence(dts, prob, RKMK4(), test_setup)
-@test sim.𝒪est[:l2] ≈ 4 atol = 0.22
+@test sim.𝒪est[:l2] ≈ 4 atol = 0.1
 
 A = MatrixOperator(ones(2, 2); update_func!)
 prob = ODEProblem(A, ones(2), (0, 30.0))
@@ -93,8 +95,7 @@ test_setup = Dict(:alg => Vern6(), :reltol => 1.0e-14, :abstol => 1.0e-14)
 sim = analyticless_test_convergence(dts, prob, CG3(), test_setup)
 @test sim.𝒪est[:l2] ≈ 3 atol = 0.2
 
-# CG4a is a commutator-free Magnus method, derived for `u' = A(t) u`. It is fourth order
-# there, and this measures that on a non-commuting `A(t)`.
+# Fourth order of CG4a on a non-commuting `A(t)` and on the `A(u)` above.
 function cg4a_time_dependent!(A, u, p, t)
     A[1, 1] = 0
     A[2, 1] = sin(t)
@@ -109,15 +110,39 @@ test_setup = Dict(:alg => Vern9(), :reltol => 1.0e-14, :abstol => 1.0e-14)
 sim = analyticless_test_convergence(dts, prob, CG4a(), test_setup)
 @test sim.𝒪est[:l2] ≈ 4 atol = 0.1
 
-# On the state-dependent `A(u)` above it drops to third order, which is the usual order
-# reduction for a Lie group method outside the problem class it was derived for. This grid is
-# inside the asymptotic regime; the previous one reached dt = 0.38, where the error is 24 and
-# the least-squares slope is a fit to the pre-asymptotic tail rather than an order (#3466).
 A = MatrixOperator(ones(2, 2); update_func!)
-prob = ODEProblem(A, ones(2), (0, 30.0))
-dts = 1 ./ 2 .^ (11:-1:8)
+prob = ODEProblem(A, ones(2), (0, 5.0))
+dts = 1 ./ 2 .^ (8:-1:5)
 sim = analyticless_test_convergence(dts, prob, CG4a(), test_setup)
-@test sim.𝒪est[:l2] ≈ 3 atol = 0.1
+@test sim.𝒪est[:l2] ≈ 4 atol = 0.1
+
+# Non-commuting operators, so that neither the stage times nor the order of the exponential
+# factors can be wrong without losing order (#5178).
+function noncommuting_t!(A, u, p, t)
+    A .= [-0.1 (-1 - cos(t) / 2); (sin(2t) + 0.5) t / 4]
+    return
+end
+function noncommuting_u!(A, u, p, t)
+    A .= [-0.1 (-1 - cos(u[2]) / 2); (sin(2u[1]) + 0.5) u[1] / 4]
+    return
+end
+function noncommuting_ut!(A, u, p, t)
+    A .= [-0.1 (-1 - cos(u[2] + t) / 2); (sin(2u[1]) + cos(t) / 2) (u[1] + t) / 4]
+    return
+end
+@testset "Order of Lie group methods: $(nameof(update!))" for update! in (
+        noncommuting_t!, noncommuting_u!, noncommuting_ut!,
+    )
+    prob = ODEProblem(MatrixOperator(ones(2, 2); update_func! = update!), [1.0, 0.5], (1.0, 3.0))
+    dts = 1 ./ 2 .^ (7:-1:4)
+    test_setup = Dict(:alg => Vern9(), :reltol => 1.0e-14, :abstol => 1.0e-14)
+    @testset "$(nameof(typeof(alg)))" for (alg, order) in (
+            (RKMK2(), 2), (CG2(), 2), (CG3(), 3), (RKMK4(), 4), (LieRK4(), 4), (CG4a(), 4),
+        )
+        sim = analyticless_test_convergence(dts, prob, alg, test_setup)
+        @test sim.𝒪est[:final] ≈ order atol = 0.2
+    end
+end
 
 function update_func!(A, u, p, t)
     A[1, 1] = 0
