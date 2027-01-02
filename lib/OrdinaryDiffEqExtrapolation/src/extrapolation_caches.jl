@@ -260,22 +260,13 @@ function alg_cache(
     du1 = zero(rate_prototype)
     du2 = zero(rate_prototype)
 
-    if SciMLBase.has_jac(f) && !_has_Wfact(f) && f.jac_prototype !== nothing
-        W_el = WOperator(f, dt, true)
-        J = nothing # is J = W.J better?
-    else
-        J = false .* _vec(rate_prototype) .* _vec(rate_prototype)' # uEltype?
-        W_el = zero(J)
-    end
-
+    J, linsolve_alg = _jacobian_and_linsolve(f, alg.linsolve, rate_prototype)
+    # `zero` would drop the stored entries of a sparse matrix
+    W_el = fill!(similar(J), false)
     W = Array{typeof(W_el), 1}(undef, get_thread_count(alg))
     W[1] = W_el
     for i in 2:get_thread_count(alg)
-        if W_el isa WOperator
-            W[i] = WOperator(f, dt, true)
-        else
-            W[i] = zero(W_el)
-        end
+        W[i] = fill!(similar(J), false)
     end
 
     tf = TimeGradientWrapper(f, uprev, p)
@@ -289,7 +280,7 @@ function alg_cache(
 
     linprob = LinearProblem(W[1], _vec(linsolve_tmps[1]), (nothing, u, p, t); u0 = _vec(k_tmps[1]))
     linsolve1 = init(
-        linprob, alg.linsolve, alias = LinearAliasSpecifier(alias_A = true, alias_b = true), verbose = verbose.linear_verbosity
+        linprob, linsolve_alg, alias = LinearAliasSpecifier(alias_A = true, alias_b = true), verbose = verbose.linear_verbosity
     )
     #Pl = LinearSolve.InvPreconditioner(Diagonal(_vec(weight))),
     #Pr = Diagonal(_vec(weight)))
@@ -299,7 +290,7 @@ function alg_cache(
     for i in 2:get_thread_count(alg)
         linprob = LinearProblem(W[i], _vec(linsolve_tmps[i]), (nothing, u, p, t); u0 = _vec(k_tmps[i]))
         linsolve[i] = init(
-            linprob, alg.linsolve,
+            linprob, linsolve_alg,
             alias = LinearAliasSpecifier(alias_A = true, alias_b = true), verbose = verbose.linear_verbosity
         )
         #Pl = LinearSolve.InvPreconditioner(Diagonal(_vec(weight))),
@@ -1274,22 +1265,13 @@ function alg_cache(
     du1 = zero(rate_prototype)
     du2 = zero(rate_prototype)
 
-    if SciMLBase.has_jac(f) && !_has_Wfact(f) && f.jac_prototype !== nothing
-        W_el = WOperator(f, dt, true)
-        J = nothing # is J = W.J better?
-    else
-        J = false .* _vec(rate_prototype) .* _vec(rate_prototype)' # uEltype?
-        W_el = zero(J)
-    end
-
+    J, linsolve_alg = _jacobian_and_linsolve(f, alg.linsolve, rate_prototype)
+    # `zero` would drop the stored entries of a sparse matrix
+    W_el = fill!(similar(J), false)
     W = Array{typeof(W_el), 1}(undef, get_thread_count(alg))
     W[1] = W_el
     for i in 2:get_thread_count(alg)
-        if W_el isa WOperator
-            W[i] = WOperator(f, dt, true)
-        else
-            W[i] = zero(W_el)
-        end
+        W[i] = fill!(similar(J), false)
     end
     tf = TimeGradientWrapper(f, uprev, p)
     uf = UJacobianWrapper(f, t, p)
@@ -1302,7 +1284,7 @@ function alg_cache(
 
     linprob = LinearProblem(W[1], _vec(linsolve_tmps[1]), (nothing, u, p, t); u0 = _vec(k_tmps[1]))
     linsolve1 = init(
-        linprob, alg.linsolve, alias = LinearAliasSpecifier(alias_A = true, alias_b = true), verbose = verbose.linear_verbosity
+        linprob, linsolve_alg, alias = LinearAliasSpecifier(alias_A = true, alias_b = true), verbose = verbose.linear_verbosity
     )
     #Pl = LinearSolve.InvPreconditioner(Diagonal(_vec(weight))),
     #Pr = Diagonal(_vec(weight)))
@@ -1312,7 +1294,7 @@ function alg_cache(
     for i in 2:get_thread_count(alg)
         linprob = LinearProblem(W[i], _vec(linsolve_tmps[i]), (nothing, u, p, t); u0 = _vec(k_tmps[i]))
         linsolve[i] = init(
-            linprob, alg.linsolve,
+            linprob, linsolve_alg,
             alias = LinearAliasSpecifier(alias_A = true, alias_b = true), verbose = verbose.linear_verbosity
         )
         #Pl = LinearSolve.InvPreconditioner(Diagonal(_vec(weight))),
@@ -1633,22 +1615,13 @@ function alg_cache(
     du1 = zero(rate_prototype)
     du2 = zero(rate_prototype)
 
-    if SciMLBase.has_jac(f) && !_has_Wfact(f) && f.jac_prototype !== nothing
-        W_el = WOperator(f, dt, true)
-        J = nothing # is J = W.J better?
-    else
-        J = false .* _vec(rate_prototype) .* _vec(rate_prototype)' # uEltype?
-        W_el = zero(J)
-    end
-
+    J, linsolve_alg = _jacobian_and_linsolve(f, alg.linsolve, rate_prototype)
+    # `zero` would drop the stored entries of a sparse matrix
+    W_el = fill!(similar(J), false)
     W = Array{typeof(W_el), 1}(undef, get_thread_count(alg))
     W[1] = W_el
     for i in 2:get_thread_count(alg)
-        if W_el isa WOperator
-            W[i] = WOperator(f, dt, true)
-        else
-            W[i] = zero(W_el)
-        end
+        W[i] = fill!(similar(J), false)
     end
 
     tf = TimeGradientWrapper(f, uprev, p)
@@ -1662,7 +1635,7 @@ function alg_cache(
 
     linprob = LinearProblem(W[1], _vec(linsolve_tmps[1]), (nothing, u, p, t); u0 = _vec(k_tmps[1]))
     linsolve1 = init(
-        linprob, alg.linsolve, alias = LinearAliasSpecifier(alias_A = true, alias_b = true), verbose = verbose.linear_verbosity
+        linprob, linsolve_alg, alias = LinearAliasSpecifier(alias_A = true, alias_b = true), verbose = verbose.linear_verbosity
     )
     #Pl = LinearSolve.InvPreconditioner(Diagonal(_vec(weight))),
     #Pr = Diagonal(_vec(weight)))
@@ -1672,7 +1645,7 @@ function alg_cache(
     for i in 2:get_thread_count(alg)
         linprob = LinearProblem(W[i], _vec(linsolve_tmps[i]), (nothing, u, p, t); u0 = _vec(k_tmps[i]))
         linsolve[i] = init(
-            linprob, alg.linsolve,
+            linprob, linsolve_alg,
             alias = LinearAliasSpecifier(alias_A = true, alias_b = true), verbose = verbose.linear_verbosity
         )
         #Pl = LinearSolve.InvPreconditioner(Diagonal(_vec(weight))),
@@ -1848,22 +1821,13 @@ function alg_cache(
     du1 = zero(rate_prototype)
     du2 = zero(rate_prototype)
 
-    if SciMLBase.has_jac(f) && !_has_Wfact(f) && f.jac_prototype !== nothing
-        W_el = WOperator(f, dt, true)
-        J = nothing # is J = W.J better?
-    else
-        J = false .* _vec(rate_prototype) .* _vec(rate_prototype)' # uEltype?
-        W_el = zero(J)
-    end
-
+    J, linsolve_alg = _jacobian_and_linsolve(f, alg.linsolve, rate_prototype)
+    # `zero` would drop the stored entries of a sparse matrix
+    W_el = fill!(similar(J), false)
     W = Array{typeof(W_el), 1}(undef, get_thread_count(alg))
     W[1] = W_el
     for i in 2:get_thread_count(alg)
-        if W_el isa WOperator
-            W[i] = WOperator(f, dt, true)
-        else
-            W[i] = zero(W_el)
-        end
+        W[i] = fill!(similar(J), false)
     end
 
     tf = TimeGradientWrapper(f, uprev, p)
@@ -1877,7 +1841,7 @@ function alg_cache(
 
     linprob = LinearProblem(W[1], _vec(linsolve_tmps[1]), (nothing, u, p, t); u0 = _vec(k_tmps[1]))
     linsolve1 = init(
-        linprob, alg.linsolve, alias = LinearAliasSpecifier(alias_A = true, alias_b = true), verbose = verbose.linear_verbosity
+        linprob, linsolve_alg, alias = LinearAliasSpecifier(alias_A = true, alias_b = true), verbose = verbose.linear_verbosity
     )
     #Pl = LinearSolve.InvPreconditioner(Diagonal(_vec(weight))),
     #Pr = Diagonal(_vec(weight)))
@@ -1887,7 +1851,7 @@ function alg_cache(
     for i in 2:get_thread_count(alg)
         linprob = LinearProblem(W[i], _vec(linsolve_tmps[i]), (nothing, u, p, t); u0 = _vec(k_tmps[i]))
         linsolve[i] = init(
-            linprob, alg.linsolve,
+            linprob, linsolve_alg,
             alias = LinearAliasSpecifier(alias_A = true, alias_b = true), verbose = verbose.linear_verbosity
         )
         #Pl = LinearSolve.InvPreconditioner(Diagonal(_vec(weight))),
