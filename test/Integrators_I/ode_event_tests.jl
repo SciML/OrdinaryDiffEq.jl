@@ -799,3 +799,20 @@ end
     @test fired[2][2] == 1
     @test isapprox(fired[2][1], 10.0; atol = 1.0e-10)
 end
+
+# https://github.com/SciML/DifferentialEquations.jl/issues/1092
+@testset "set_u! on first timestep" begin
+    prob = ODEProblem((du, u, p, t) -> (du .= [u[2], 0]), [4.0, -1.0], (0.0, 1.0))
+    integ = init(prob, Euler(); dt = 0.002, adaptive = false, save_everystep = false)
+    set_u!(integ, [4.0, 2.0])
+    @test integ.u == [4, 2]
+    step!(integ)
+    @test integ.u == [4.004, 2]
+    # check that set_u! also works after a step
+    integ = init(prob, Euler(); dt = 0.002, adaptive = false, save_everystep = false)
+    step!(integ)
+    set_u!(integ, [4.0, 2.0])
+    @test integ.u == [4, 2]
+    step!(integ)
+    @test integ.u == [4.004, 2]
+end
