@@ -631,3 +631,69 @@ end
         @test solve(prob, alg; dt = 0.05).retcode == ReturnCode.Success
     end
 end
+
+@testset "SSP multistep start-up slopes" begin
+    prob_oop = ODEProblem(
+        ODEFunction((u, p, t) -> cos(t); analytic = (u0, p, t) -> sin(t) - sin(1.0)),
+        0.0, (1.0, 2.0)
+    )
+    prob_iip = ODEProblem(
+        ODEFunction((du, u, p, t) -> du[1] = cos(t); analytic = (u0, p, t) -> [sin(t) - sin(1.0)]),
+        [0.0], (1.0, 2.0)
+    )
+    for prob in (prob_oop, prob_iip)
+        sim = test_convergence(1 .// 2 .^ (8:-1:4), prob, SSPRKMSVS43())
+        @test sim.𝒪est[:final] ≈ 3 atol = testTol
+    end
+    sol_oop = solve(prob_oop, SSPRKMSVS32(); dt = 1 // 16)
+    sol_iip = solve(prob_iip, SSPRKMSVS32(); dt = 1 // 16)
+    @test sol_oop.u[end] ≈ sol_iip.u[end][1]
+end
+
+@testset "SSPRKMSVS43 nested mutable startup slopes with callback" begin
+    using RecursiveArrayTools, StaticArrays
+    function rhs!(du, u, p, t)
+        for j in eachindex(u.x[1])
+            du.x[1][j] .= -u.x[1][j]
+        end
+        return nothing
+    end
+    prob = ODEProblem(rhs!, ArrayPartition([MVector(1.0, 2.0)]), (0.0, 1.0))
+
+    h0 = 1 / 32
+    for (trigger_step, stored_field, check_field) in ((1, :k3, :k3), (2, :k2, :k2), (3, :k1, :k2))
+        cb_refresh = DiscreteCallback(
+            (u, t, integrator) -> t == trigger_step * h0,
+            integrator -> nothing;
+            save_positions = (false, false)
+        )
+        integ = init(prob, SSPRKMSVS43(); dt = h0, callback = cb_refresh)
+        for _ in 1:trigger_step
+            step!(integ)
+        end
+        stored = getproperty(integ.cache, stored_field).x[1][1][1]
+        step!(integ)
+        @test getproperty(integ.cache, check_field).x[1][1][1] == stored
+        @test getproperty(integ.cache, check_field).x[1][1][1] != integ.fsalfirst.x[1][1][1]
+    end
+
+    errs = map((1 / 128, 1 / 256)) do h
+        cb = DiscreteCallback(
+            (u, t, integrator) -> t == h,
+            integrator -> nothing;
+            save_positions = (false, false)
+        )
+        sol = solve(prob, SSPRKMSVS43(); dt = h, callback = cb)
+        @test sol.retcode == ReturnCode.Success
+        abs(sol.u[end].x[1][1][1] - exp(-1.0))
+    end
+    @test log2(errs[1] / errs[2]) ≈ 3 atol = testTol
+end
+
+@testset "SSPRK932 error estimate" begin
+    for prob in test_problems_only_time
+        sol = solve(prob, SSPRK932(); abstol = 1.0e-6, reltol = 1.0e-6)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.stats.naccept < 100
+    end
+end
