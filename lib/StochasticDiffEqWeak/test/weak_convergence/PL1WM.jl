@@ -6,14 +6,9 @@ import Statistics # for mean values of trajectories
 import LinearAlgebra # for the normn
 using StochasticDiffEqWeak
 using Test
-using Random
+using StableRNGs: StableRNG
 using DiffEqDevTools
 #using DiffEqGPU
-
-function prob_func(prob, ctx)
-    i = ctx.sim_id; repeat = ctx.repeat
-    return remake(prob, seed = seeds[i])
-end
 
 """
  Test Scalar SDEs (oop)
@@ -22,7 +17,7 @@ end
 @info "Scalar oop noise"
 
 # PC exercise 14.2.2
-numtraj = Int(2.0e4)
+numtraj = Int(5.0e5)
 u₀ = 0.1
 f(u, p, t) = p[1] * u
 g(u, p, t) = p[2] * u
@@ -33,20 +28,18 @@ p = [3 // 2, 1 // 100]
 h1(z) = z
 #analytical_sol(t) = E(f(X(t))) =
 
-seed = 100
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
+rng_func = ctx -> StableRNG(100 + ctx.sim_id)
 
 prob = SDEProblem(f, g, u₀, tspan, p)
 ensemble_prob = EnsembleProblem(
     prob;
     output_func = (sol, ctx) -> (h1(sol.u[end]), false),
-    prob_func
 )
 
 sim = test_convergence(
-    dts, ensemble_prob, PL1WM(),
+    dts, ensemble_prob, PL1WM();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = u₀ .* exp(1.0 * (p[1]))
 )
@@ -70,17 +63,14 @@ prob = SDEProblem(f1!, g1!, u₀, tspan, p)
 ensemble_prob = EnsembleProblem(
     prob;
     output_func = (sol, ctx) -> (h1(sol.u[end][1]), false),
-    prob_func
 )
 
-numtraj = Int(2.0e4)
-seed = 100
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
+numtraj = Int(5.0e5)
 
 sim = test_convergence(
-    dts, ensemble_prob, PL1WM(),
+    dts, ensemble_prob, PL1WM();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = u₀ .* exp(1.0 * (p[1]))
 )
@@ -130,17 +120,15 @@ prob = SDEProblem(f2!, g2!, u₀, tspan, p, noise_rate_prototype = zeros(4, 4))
 ensemble_prob = EnsembleProblem(
     prob;
     output_func = (sol, ctx) -> (h2(sol.u[end][1]), false),
-    prob_func
 )
 
 numtraj = Int(1.0e5)
-seed = 235
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
+rng_func = ctx -> StableRNG(235 + ctx.sim_id)
 
 sim = test_convergence(
-    dts, ensemble_prob, PL1WM(),
+    dts, ensemble_prob, PL1WM();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = u₀[1] * exp(2 * 1.0)
 )
@@ -173,17 +161,15 @@ prob = SDEProblem(f3!, g3!, u₀, tspan)
 ensemble_prob = EnsembleProblem(
     prob;
     output_func = (sol, ctx) -> (h3(sol.u[end][1]), false),
-    prob_func
 )
 
 numtraj = Int(5.0e4)
-seed = 100
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
+rng_func = ctx -> StableRNG(100 + ctx.sim_id)
 
 sim = test_convergence(
-    dts, ensemble_prob, PL1WM(),
+    dts, ensemble_prob, PL1WM();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = 1 // 100 * exp(301 // 100)
 )
@@ -194,7 +180,7 @@ println("PL1WM:", sim.𝒪est[:weak_final])
  Test Additive noise SDEs Kloeden & Platen Exercise 14.4.1
 """
 
-numtraj = Int(1.0e4)
+numtraj = Int(1.0e5)
 u₀ = 0.1
 fadd(u, p, t) = p[1] * u
 gadd(u, p, t) = p[2]
@@ -202,20 +188,16 @@ dts = 1 .// 2 .^ (4:-1:0)
 tspan = (0.0, 1.0)
 p = [2 // 2, 1 // 100]
 
-seed = 100
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
-
 prob = SDEProblem(fadd, gadd, u₀, tspan, p)
 ensemble_prob = EnsembleProblem(
     prob;
     output_func = (sol, ctx) -> (sol.u[end], false),
-    prob_func
 )
 
 sim = test_convergence(
-    dts, ensemble_prob, PL1WM(),
+    dts, ensemble_prob, PL1WM();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = u₀ .* exp(1.0 * (p[1])),
     retain_solutions = true          # compared trajectory-by-trajectory below
@@ -225,8 +207,9 @@ sim = test_convergence(
 println("PL1WM:", sim.𝒪est[:weak_final])
 
 sim1 = test_convergence(
-    dts, ensemble_prob, PL1WMA(),
+    dts, ensemble_prob, PL1WMA();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = u₀ .* exp(1.0 * (p[1])),
     retain_solutions = true          # compared trajectory-by-trajectory below
@@ -252,12 +235,12 @@ prob = SDEProblem(fadd!, gadd!, u₀, tspan, p)
 ensemble_prob = EnsembleProblem(
     prob;
     output_func = (sol, ctx) -> (sol.u[end][1], false),
-    prob_func
 )
 
 sim = test_convergence(
-    dts, ensemble_prob, PL1WM(),
+    dts, ensemble_prob, PL1WM();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = u₀ .* exp(1.0 * (p[1])),
     retain_solutions = true          # compared trajectory-by-trajectory below
@@ -267,8 +250,9 @@ sim = test_convergence(
 println("PL1WM:", sim.𝒪est[:weak_final])
 
 sim1 = test_convergence(
-    dts, ensemble_prob, PL1WMA(),
+    dts, ensemble_prob, PL1WMA();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = u₀ .* exp(1.0 * (p[1])),
     retain_solutions = true          # compared trajectory-by-trajectory below

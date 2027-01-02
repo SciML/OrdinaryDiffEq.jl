@@ -1,5 +1,19 @@
-using StochasticDiffEqROCK, DiffEqNoiseProcess, Test, Random
+using StochasticDiffEqROCK, DiffEqNoiseProcess, Test
+using Random: default_rng
+using StableRNGs: StableRNG
 import SciMLBase
+
+struct RNGlessIntegrator <: SciMLBase.DEIntegrator{Nothing, true, Vector{Float64}, Float64} end
+
+@testset "noise RNG with an integrator that does not carry an RNG" begin
+    integrator = RNGlessIntegrator()
+    noise_rng = StableRNG(100)
+    noise = WienerProcess(0.0, zeros(2); rng = noise_rng)
+    @test StochasticDiffEqROCK.rng(noise, integrator) === noise_rng
+    @test StochasticDiffEqROCK.rng(NoiseWrapper(NoiseWrapper(noise)), integrator) === noise_rng
+    grid = NoiseGrid([0.0, 1.0], [zeros(2), ones(2)])
+    @test StochasticDiffEqROCK.rng(grid, integrator) === default_rng()
+end
 
 # Non-square noise (n = 2 states, m = 1 Brownian motion) used to crash with
 # MethodError / DimensionMismatch because a length-one W.dW shortcut routed these
@@ -19,8 +33,7 @@ import SciMLBase
             SROCK2(), SROCKEM(), SROCKC2(), KomBurSROCK2(), TangXiaoSROCK2(),
         )
         for prob in (prob_oop, prob_iip)
-            Random.seed!(100)
-            sol = solve(prob, alg, dt = 1 / 2^4)
+            sol = solve(prob, alg; dt = 1 / 2^4, rng = StableRNG(100))
             @test SciMLBase.successful_retcode(sol)
             @test all(isfinite, sol.u[end])
         end
@@ -45,9 +58,8 @@ end
     dt = 1 / 2^6
 
     @testset "$(nameof(typeof(alg)))" for alg in (SROCK2(), KomBurSROCK2())
-        Random.seed!(100)
         prob = SDEProblem(f_iip, g_iip, u0, tspan; noise_rate_prototype = zeros(2, 2))
-        sol = solve(prob, alg; dt, adaptive = false, save_noise = true)
+        sol = solve(prob, alg; dt, adaptive = false, save_noise = true, rng = StableRNG(100))
         @test SciMLBase.successful_retcode(sol)
 
         for noise in (NoiseWrapper(sol.W), NoiseWrapper(NoiseWrapper(sol.W)))
@@ -55,7 +67,7 @@ end
                 f_iip, g_iip, u0, tspan;
                 noise, noise_rate_prototype = zeros(2, 2)
             )
-            sol_wrapped = solve(prob_wrapped, alg; dt, adaptive = false)
+            sol_wrapped = solve(prob_wrapped, alg; dt, adaptive = false, rng = StableRNG(100))
             @test SciMLBase.successful_retcode(sol_wrapped)
             @test all(isfinite, sol_wrapped.u[end])
         end
@@ -63,16 +75,22 @@ end
         ts = collect(tspan[1]:dt:tspan[2])
         Ws = Vector{Vector{Float64}}(undef, length(ts))
         Ws[1] = zeros(2)
+        increments = ([0.125, -0.0625], [-0.0625, 0.125], [-0.125, -0.0625], [0.0625, 0.125])
         for i in 2:length(ts)
-            Ws[i] = Ws[i - 1] .+ sqrt(dt) .* randn(2)
+            Ws[i] = Ws[i - 1] + increments[mod1(i - 1, length(increments))]
         end
         prob_grid = SDEProblem(
             f_iip, g_iip, u0, tspan;
             noise = NoiseGrid(ts, Ws), noise_rate_prototype = zeros(2, 2)
         )
-        sol_grid = solve(prob_grid, alg; dt, adaptive = false)
+        sol_grid = solve(prob_grid, alg; dt, adaptive = false, rng = StableRNG(100))
         @test SciMLBase.successful_retcode(sol_grid)
         @test all(isfinite, sol_grid.u[end])
+
+        replay = solve(prob_grid, alg; dt, adaptive = false, rng = StableRNG(100))
+        other = solve(prob_grid, alg; dt, adaptive = false, rng = StableRNG(101))
+        @test replay.u == sol_grid.u
+        @test other.u != sol_grid.u
     end
 end
 
@@ -110,8 +128,7 @@ end
         )
         @testset "$(nameof(typeof(alg)))" begin
             for (i, prob) in enumerate(problems)
-                Random.seed!(100 + i)
-                sol = solve(prob, alg; dt = 1 / 64, adaptive = false)
+                sol = solve(prob, alg; dt = 1 / 64, adaptive = false, rng = StableRNG(100 + i))
                 @test SciMLBase.successful_retcode(sol)
                 @test all(isfinite, sol.u[end])
             end

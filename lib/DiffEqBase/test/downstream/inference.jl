@@ -1,4 +1,5 @@
 using OrdinaryDiffEq, SciMLBase, Test
+using StableRNGs: StableRNG
 function lorenz(du, u, p, t)
     du[1] = 10.0(u[2] - u[1])
     du[2] = u[1] * (28.0 - u[3]) - u[2]
@@ -71,7 +72,7 @@ function solve_ode(f::F, p::P, ensemblealg; kwargs...) where {F, P}
 
     sol = OrdinaryDiffEq.solve(
         odes, OrdinaryDiffEq.Tsit5(), ensemblealg,
-        trajectories = nodes - 1, saveat = -dt;
+        trajectories = nodes - 1, saveat = -dt, seed = 100;
         kwargs...
     )
 
@@ -105,6 +106,6 @@ gg(u, p, t) = u
 dt = 1 // 2^(4)
 tspan = (0.0, 1.0)
 prob = SDEProblem(ff, gg, u0, (0.0, 1.0))
-sol = solve(prob, EM(); dt)
-@inferred solve(prob, EM(); dt)
-@inferred solve(prob, EM(); dt, save_idxs = 1)
+sol = solve(prob, EM(); dt, rng = StableRNG(100))
+@inferred solve(prob, EM(); dt, rng = StableRNG(100))
+@inferred solve(prob, EM(); dt, save_idxs = 1, rng = StableRNG(100))

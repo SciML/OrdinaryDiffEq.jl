@@ -1,5 +1,6 @@
-using Random
+using StableRNGs: StableRNG
 using LinearAlgebra: I
+using Random: RandomDevice
 using Unitful: @u_str
 using StochasticDiffEq, DiffEqDevTools, Test
 using SDEProblemLibrary: prob_sde_additivesystem, prob_sde_linear
@@ -9,12 +10,34 @@ using SciMLBase: NonlinearProblem, ReturnCode, build_solution, terminate!
 linear_prob = remake(prob_sde_linear, tspan = (0.0, 0.1))
 wp_default_dts = WorkPrecisionSet(
     linear_prob, [1.0e-2, 1.0e-3], [1.0e-2, 1.0e-3], [Dict(:alg => SRIW1())];
-    numruns = 1, numruns_error = 1, error_estimate = :l2
+    numruns = 1, numruns_error = 1, error_estimate = :l2, rng = StableRNG(100)
 )
 @test wp_default_dts.wps[1].dts == zeros(2)
 
 prob = prob_sde_additivesystem
 prob = SDEProblem(prob.f, prob.g, prob.u0, (0.0, 0.1), prob.p)
+
+@testset "Work precision with RandomDevice" begin
+    setup = Dict(:alg => EM(), :dts => [0.025], :adaptive => false)
+    wp = WorkPrecisionSet(
+        prob, [1.0e-2], [1.0e-2], [setup];
+        numruns = 1, numruns_error = 4, parallel_type = :threads, rng = RandomDevice()
+    )
+    @test isfinite(only(only(wp.wps).errors.final))
+end
+
+@testset "Work precision with $(RNG)" for RNG in (ObservedRNG, GaussianOnlyRNG, LazyXoshiro)
+    em_prob, em_setup = additive_em_fixture()
+    serial, threaded = map((:none, :threads)) do parallel_type
+        wp = WorkPrecisionSet(
+            em_prob, [1.0e-2], [1.0e-2], [em_setup];
+            numruns = 1, numruns_error = 4, parallel_type, rng = benchmark_rng(RNG)
+        )
+        only(only(wp.wps).errors.final)
+    end
+    @test 0 <= serial <= 8eps(Float64)
+    @test serial == threaded
+end
 
 reltols = 1.0 ./ 10.0 .^ (1:4)
 abstols = reltols #[0.0 for i in eachindex(reltols)]
@@ -50,7 +73,7 @@ threaded_setups = [
 threaded_wp = WorkPrecisionSet(
     threaded_prob, abstols, reltols, threaded_setups, 0.01;
     numruns = 1, numruns_error = max(32, Threads.nthreads()),
-    parallel_type = :threads, error_estimate = :final,
+    parallel_type = :threads, error_estimate = :final, rng = StableRNG(100),
     appxsol_setup = Dict(:alg => SRIW1(), :abstol => 1.0e-4, :reltol => 1.0e-4)
 )
 @test length(threaded_wp.wps) == 2
@@ -59,13 +82,13 @@ _names = ["SRIW1", "EM", "RKMil", "SRIW1 Fixed", "SRA1 Fixed", "SRA1"]
 test_dt = 0.1
 wp = WorkPrecisionSet(
     prob, abstols, reltols, setups, test_dt;
-    numruns = 5, names = _names, error_estimate = :l2
+    numruns = 5, names = _names, error_estimate = :l2, rng = StableRNG(100)
 )
 
-se = get_sample_errors(prob, setups[1], numruns = 100, solution_runs = 100)
+se = get_sample_errors(prob, setups[1], numruns = 100, solution_runs = 100, rng = StableRNG(100))
 se = get_sample_errors(
     prob, setups[1], numruns = [5, 10, 25, 50, 100, 1000],
-    solution_runs = 100
+    solution_runs = 100, rng = StableRNG(101)
 )
 
 println("Now weak error without analytical solution")
@@ -79,25 +102,19 @@ appxsol_setup = Dict(:alg => SRIW1(), :abstol => 1.0e-4, :reltol => 1.0e-4)
 wp = WorkPrecisionSet(
     prob2, abstols, reltols, setups, test_dt;
     appxsol_setup,
-    numruns = 5, names = _names, error_estimate = :weak_final
+    numruns = 5, names = _names, error_estimate = :weak_final, rng = StableRNG(100)
 )
 
 println("Get sample errors")
 
 se2 = get_sample_errors(
     prob2, setups[1], test_dt; appxsol_setup,
-    numruns = [5, 10, 25, 50, 100], solution_runs = 20
+    numruns = [5, 10, 25, 50, 100], solution_runs = 20, rng = StableRNG(100)
 )
 
 @test all(se[1:5] - se2 .< 1.0e-1)
 
 # Ensemble Problem with non-commutative noise process
-
-function prob_func(prob, ctx)
-    i = ctx.sim_id
-    repeat = ctx.repeat
-    return remake(prob, seed = seeds[i])
-end
 
 u₀ = [1.0, 1.0]
 function f2!(du, u, p, t)
@@ -120,14 +137,7 @@ h2(z) = z^2 # but apply it only to u[1]
 prob = SDEProblem(f2!, g2!, u₀, tspan, noise_rate_prototype = zeros(2, 2))
 
 numtraj = Int(1.0e5)
-seed = 100
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
-ensemble_prob = EnsembleProblem(
-    prob;
-    output_func = (sol, ctx) -> (h2(sol[1, end]), false),
-    prob_func
-)
+ensemble_prob = EnsembleProblem(prob; output_func = (sol, ctx) -> (h2(sol[1, end]), false))
 
 reltols = 1.0 ./ 4.0 .^ (1:4)
 abstols = reltols #[0.0 for i in eachindex(reltols)]
@@ -145,7 +155,7 @@ wp1 = @time WorkPrecisionSet(
     maxiters = 1.0e7,
     verbose = None(), save_everystep = false, save_start = false,
     appxsol_setup,
-    trajectories = numtraj, error_estimate = :weak_final
+    trajectories = numtraj, error_estimate = :weak_final, rng_func = ctx -> StableRNG(100 + ctx.sim_id)
 )
 
 # with analytical expectation value
@@ -154,7 +164,7 @@ wp2 = @time WorkPrecisionSet(
     maxiters = 1.0e7,
     verbose = None(), save_everystep = false, save_start = false,
     appxsol_setup, expected_value = exp(-3.0),
-    trajectories = numtraj, error_estimate = :weak_final
+    trajectories = numtraj, error_estimate = :weak_final, rng_func = ctx -> StableRNG(100 + ctx.sim_id)
 )
 
 err1 = [wp1.wps[i].errors.weak_final for i in 1:length(setups)]
@@ -174,7 +184,7 @@ err2 = [wp2.wps[i].errors.weak_final for i in 1:length(setups)]
         wps = WorkPrecisionSet(
             ens_const(T), [0.01], [0.01], [Dict(:alg => EM(), :dts => [0.05])];
             expected_value = target, trajectories = n, numruns = 1,
-            ensemblealg = EnsembleSerial(),
+            ensemblealg = EnsembleSerial(), rng_func = ctx -> StableRNG(100 + ctx.sim_id),
         )
         return only(only(wps.wps).errors.weak_final)
     end
@@ -202,7 +212,7 @@ end
 
     wp_rode = WorkPrecisionSet(
         prob_det, [0.01], [0.01], setup_dt;
-        numruns = 1, numruns_error = 1, error_estimate = :final,
+        numruns = 1, numruns_error = 1, error_estimate = :final, rng = StableRNG(100),
     )
     @test isapprox(only(wp_rode.wps[1].errors.final), expected_err; atol = 1.0e-12)
 
@@ -210,15 +220,15 @@ end
     wp_ens = WorkPrecisionSet(
         ens_det, [0.01], [0.01], setup_dt;
         expected_value = expected_final, trajectories = 2, numruns = 1,
-        ensemblealg = EnsembleSerial(), error_estimate = :weak_final,
+        ensemblealg = EnsembleSerial(), error_estimate = :weak_final, rng_func = ctx -> StableRNG(100 + ctx.sim_id),
     )
     @test isapprox(only(wp_ens.wps[1].errors.weak_final), expected_err; atol = 1.0e-12)
 end
 
 @testset "Ensemble weak_final returns NaN on failed solution trajectories" begin
     prob_det = SDEProblem((u, p, t) -> -u, (u, p, t) -> 0.0, 1.0, (0.0, 1.0))
-    sol_ok = solve(prob_det, EM(); dt = 0.25, adaptive = false, verbose = None())
-    sol_fail = solve(prob_det, EM(); dt = 0.25, adaptive = false, maxiters = 1, verbose = None())
+    sol_ok = solve(prob_det, EM(); dt = 0.25, adaptive = false, verbose = None(), rng = StableRNG(100))
+    sol_fail = solve(prob_det, EM(); dt = 0.25, adaptive = false, maxiters = 1, verbose = None(), rng = StableRNG(100))
     @test DiffEqDevTools.SciMLBase.successful_retcode(sol_ok)
     @test !DiffEqDevTools.SciMLBase.successful_retcode(sol_fail)
     @test isnan(DiffEqDevTools._ensemble_weak_final_error([sol_ok, sol_fail], exp(-1.0), true))
@@ -233,7 +243,7 @@ end
         ens_raw_sol, [0.01], [0.01],
         [Dict(:alg => EM(), :dts => [0.25], :adaptive => false)];
         expected_value = exp(-1.0), trajectories = 2, numruns = 1,
-        ensemblealg = EnsembleSerial(), maxiters = 1, verbose = None(),
+        ensemblealg = EnsembleSerial(), maxiters = 1, verbose = None(), rng_func = ctx -> StableRNG(100 + ctx.sim_id),
         error_estimate = :weak_final,
     )
     @test isnan(only(wp_fail.wps[1].errors.weak_final))
@@ -254,7 +264,7 @@ end
             dts = [0.25], abstols = [0.01], reltols = [0.01],
             numruns = 3, numruns_error = 4, exclude = [:dri1, :rdi1wm], parallel_type,
         )
-        report = autobenchmark(prob, prof; env = @__MODULE__, verbose = None())
+        report = autobenchmark(prob, prof; env = @__MODULE__, verbose = None(), rng_func = ctx -> StableRNG(100 + ctx.sim_id))
         @test isnan(only(report.weak[1].errors.weak_final))
         @test isnan(only(report.weak[1].times))
         @test length(report.failures) == 1
@@ -267,7 +277,7 @@ end
     for ensemblealg in (EnsembleSerial(), EnsembleThreads())
         prob = SDEProblem((u, p, t) -> 1.0, (u, p, t) -> 0.0, 0.0, (0.0, 1.0))
         setups = [Dict(:alg => EM(), :dts => [0.25], :adaptive => false)]
-        options = (; ensemblealg, numruns = 3, trajectories = 4, save_everystep = false, verbose = None())
+        options = (; ensemblealg, numruns = 3, trajectories = 4, save_everystep = false, verbose = None(), rng_func = ctx -> StableRNG(100 + ctx.sim_id))
         function benchmark(prob, target = 1.25)
             return WorkPrecisionSet(prob, [0.01], [0.01], setups; expected_value = target, options...)
         end
@@ -327,7 +337,7 @@ end
                 wp_set = WorkPrecisionSet(
                     ensemble_prob, [0.01f0], [0.01f0], setups;
                     expected_value = 1.25f0 * observable_units, trajectories, numruns,
-                    ensemblealg = EnsembleSerial(), timeout, save_everystep = false,
+                    ensemblealg = EnsembleSerial(), timeout, save_everystep = false, rng_func = ctx -> StableRNG(100 + ctx.sim_id),
                 )
                 err = only(wp_set[1].errors.weak_final)
                 elapsed = only(wp_set[1].times)
@@ -351,7 +361,7 @@ end
     function benchmark(ensemble, target; kwargs...)
         return WorkPrecisionSet(
             ensemble, [0.01], [0.01], setups; expected_value = target,
-            ensemblealg = EnsembleSerial(), trajectories = 4, numruns = 2, kwargs...,
+            ensemblealg = EnsembleSerial(), trajectories = 4, numruns = 2, rng_func = ctx -> StableRNG(100 + ctx.sim_id), kwargs...,
         )[1]
     end
 

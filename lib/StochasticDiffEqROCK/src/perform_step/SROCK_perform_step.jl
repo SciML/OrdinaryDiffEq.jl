@@ -190,7 +190,7 @@ end
     gen_prob = !(
         (is_diagonal_noise(integrator.sol.prob)) || (W.dW isa Number)
     )
-    vec_χ = gen_prob ? init_χ!(similar(W.dW), W) : nothing
+    vec_χ = gen_prob ? init_χ!(similar(W.dW), W, integrator) : nothing
 
     alg = unwrap_alg(integrator, true)
     alg.eigen_est === nothing ? maxeig!(integrator, cache) : alg.eigen_est(integrator)
@@ -358,7 +358,7 @@ end
 
     sqrt_dt = sqrt(abs(dt))
     if gen_prob
-        init_χ!(vec_χ, W)
+        init_χ!(vec_χ, W, integrator)
     end
 
     μ = recf[start]  # here κ = 0
@@ -1242,7 +1242,7 @@ end
     τ = mτ[deg_index]
 
     sqrt_dt = sqrt(abs(dt))
-    vec_χ = gen_prob ? init_χ!(similar(W.dW), W) : nothing
+    vec_χ = gen_prob ? init_χ!(similar(W.dW), W, integrator) : nothing
 
     tᵢ₋₂ = t
     uᵢ₋₂ = uprev
@@ -1456,7 +1456,7 @@ end
 
     sqrt_dt = sqrt(abs(dt))
     if gen_prob
-        init_χ!(vec_χ, W)
+        init_χ!(vec_χ, W, integrator)
     end
 
     tᵢ₋₂ = t
@@ -1839,12 +1839,10 @@ end
     integrator.u = u
 end
 
-# Fill `vec_χ` with independent Rademacher (±1) samples drawn from the RNG of the
-# integrator's noise process. Drawn in bulk and mapped by broadcast rather than by a
-# scalar loop, so the routine does not scalar-index `vec_χ` and stays usable for array
-# types that forbid it.
-function init_χ!(vec_χ, W)
-    Random.rand!(rng(W), vec_χ)
+# Fill `vec_χ` with independent Rademacher (±1) samples. Draw in bulk and map by
+# broadcast so the routine stays usable for array types that forbid scalar indexing.
+function init_χ!(vec_χ, W, integrator)
+    Random.rand!(rng(W, integrator), vec_χ)
     one_χ = one(eltype(vec_χ))
     vec_χ .= ifelse.(vec_χ .< 1 // 2, -one_χ, one_χ)
     return vec_χ
@@ -1852,10 +1850,10 @@ end
 
 # `NoiseWrapper` does not carry its own `rng`; the generator lives on the wrapped
 # source process, which may itself be a wrapper (#3188). Processes that replay a
-# recorded path (`NoiseGrid`) have no generator at all, so fall back to the global
-# one rather than erroring.
-function rng(W)
+# recorded path (`NoiseGrid`) have no generator, so use the integrator's RNG
+# if it implements the RNG interface.
+function rng(W, integrator)
     hasfield(typeof(W), :rng) && return W.rng
-    hasfield(typeof(W), :source) && return rng(W.source)
-    return Random.default_rng()
+    hasfield(typeof(W), :source) && return rng(W.source, integrator)
+    return SciMLBase.has_rng(integrator) ? SciMLBase.get_rng(integrator) : Random.default_rng()
 end

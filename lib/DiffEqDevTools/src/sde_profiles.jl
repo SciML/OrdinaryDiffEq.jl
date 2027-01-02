@@ -410,6 +410,8 @@ function SciMLBenchmarkTools.benchmark_plan(
         include_all::Bool = false,
         all_error_estimates::Bool = false,
         best_ranking::Symbol = :time,
+        rng = nothing,
+        rng_func = nothing,
     )
     static_prob !== nothing && throw(ArgumentError(lazy"`static_prob` is not supported for $(nameof(typeof(profile)))."))
     dae_prob !== nothing && throw(ArgumentError("`dae_prob` is only supported for the `DAE` benchmark profile."))
@@ -581,6 +583,10 @@ function SciMLBenchmarkTools.benchmark_plan(
         push!(dispositions, CandidateDisposition(sid, String(_setup_name(s)), :user, true, "explicit override setup"))
     end
 
+    rng_kwargs = merge(
+        rng === nothing ? (;) : (; rng),
+        rng_func === nothing ? (;) : (; rng_func),
+    )
     lanes = LaneSpec[]
     if !isempty(lane_setups)
         if profile.error_mode === :weak
@@ -594,7 +600,7 @@ function SciMLBenchmarkTools.benchmark_plan(
                     reltols,
                     [:weak_final],
                     :weak_final,
-                    _sde_lane_solve_kwargs(profile; save_everystep = false),
+                    merge(_sde_lane_solve_kwargs(profile; save_everystep = false), rng_kwargs),
                     reference,
                 ),
             )
@@ -612,7 +618,7 @@ function SciMLBenchmarkTools.benchmark_plan(
                         reltols,
                         [:final],
                         :final,
-                        _sde_lane_solve_kwargs(profile; save_everystep = false),
+                        merge(_sde_lane_solve_kwargs(profile; save_everystep = false), rng_kwargs),
                         reference,
                     ),
                 )
@@ -628,7 +634,7 @@ function SciMLBenchmarkTools.benchmark_plan(
                         want_endpoint ? copy(reltols) : reltols,
                         [:l2],
                         :l2,
-                        _sde_lane_solve_kwargs(profile; save_everystep = true),
+                        merge(_sde_lane_solve_kwargs(profile; save_everystep = true), rng_kwargs),
                         reference,
                     ),
                 )

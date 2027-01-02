@@ -1,4 +1,5 @@
-using StochasticDiffEqWeak, Test, Random
+using StochasticDiffEqWeak, Test
+using StableRNGs: StableRNG
 
 function weak_error(
         prob, alg, numtraj, batchsize, f_true, trange;
@@ -8,17 +9,11 @@ function weak_error(
         prob, alg, ensemblealg;
         dt = 0.05f0, adaptive = true, abstol, reltol,
         trajectories = numtraj, batch_size = batchsize,
-        saveat = trange
+        saveat = trange, rng_func = ctx -> StableRNG(100 + ctx.sim_id)
     )
     computed_exp = (sol.u / numtraj)[1, :]
     true_exp = f_true.(trange)
     return sum((computed_exp - true_exp) .^ 2) / length(trange)
-end
-
-function prob_func(prob, ctx)
-    i = ctx.sim_id; repeat = ctx.repeat
-    #(i%50000 == 0) && @show i
-    return remake(prob, seed = seeds[i])
 end
 
 function reduction(u, batch, I)
@@ -56,7 +51,6 @@ prob1 = SDEProblem(f1!, g1!, u₀, tspan)
 ensemble_prob1 = EnsembleProblem(
     prob1;
     output_func,
-    prob_func,
     reduction,
     u_init = Vector{eltype(prob1.u0)}([0.0])
 )
@@ -86,7 +80,6 @@ prob2 = SDEProblem(f2!, g2!, u₀, tspan)
 ensemble_prob2 = EnsembleProblem(
     prob2;
     output_func = (sol, ctx) -> (h2.(sol), false),
-    prob_func,
     reduction,
     u_init = Vector{eltype(prob2.u0)}([0.0, 0.0])
 )
@@ -102,9 +95,6 @@ ftrue[1] = f_true1
 ftrue[2] = f_true2
 
 numtraj = Int(5.0e5)
-seed = 100
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
 
 for i in 1:2
     @show i
@@ -127,9 +117,6 @@ for i in 1:2
 end
 
 numtraj = Int(5.0e5)
-seed = 100
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
 
 for i in 1:2
     @show i

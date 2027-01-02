@@ -1,5 +1,5 @@
 using DiffEqDevTools
-using Random
+using StableRNGs: StableRNG
 using SDEProblemLibrary: prob_sde_additivesystem, prob_sde_linear
 using SciMLBase
 using StochasticDiffEqCore
@@ -221,7 +221,6 @@ end
 end
 
 @testset "SDE strong/weak execution, persistence, and pareto views" begin
-    Random.seed!(42)
     prob_add = remake(prob_sde_additivesystem, tspan = (0.0, 0.1))
 
     # Strong execution on analytic additive SDE with pareto plot plan
@@ -238,7 +237,7 @@ end
     )
     strong_plan = benchmark_plan(
         prob_add, strong_profile;
-        env = @__MODULE__, problem_name = "AdditiveSDE", best_ranking = :pareto,
+        env = @__MODULE__, problem_name = "AdditiveSDE", best_ranking = :pareto, rng = StableRNG(42),
     )
     @test :strong in [l.name for l in strong_plan.lanes]
     strong_report = execute_plan(strong_plan)
@@ -271,7 +270,7 @@ end
         numruns_error = 2,
         exclude = [:rkmil, :sriw1, :sosri, :sra1],
     )
-    nonanalytic_report = autobenchmark(nonanalytic_prob, save_profile; env = @__MODULE__, problem_name = "NonAnalyticSDE")
+    nonanalytic_report = autobenchmark(nonanalytic_prob, save_profile; env = @__MODULE__, problem_name = "NonAnalyticSDE", rng = StableRNG(42))
     mktempdir() do dir
         path = joinpath(dir, "sde_report.jls")
         save_report(path, nonanalytic_report)
@@ -294,7 +293,7 @@ end
         numruns_error = 2,
         exclude = [:rdi1wm],
     )
-    weak_report = autobenchmark(remake(prob_sde_linear, tspan = (0.0, 0.1)), weak_profile; env = @__MODULE__, problem_name = "WeakLinearSDE")
+    weak_report = autobenchmark(remake(prob_sde_linear, tspan = (0.0, 0.1)), weak_profile; env = @__MODULE__, problem_name = "WeakLinearSDE", rng = StableRNG(42))
     @test haskey(weak_report.lanes, :weak)
     @test :em in weak_report.plan.lanes[1].spec_ids
     @test :dri1 in weak_report.plan.lanes[1].spec_ids
@@ -321,7 +320,7 @@ end
         numruns = 1,
         exclude = [:rdi1wm],
     )
-    ens_report = autobenchmark(ens_prob, ens_profile; env = @__MODULE__, problem_name = "WeakEnsembleSDE")
+    ens_report = autobenchmark(ens_prob, ens_profile; env = @__MODULE__, problem_name = "WeakEnsembleSDE", rng_func = ctx -> StableRNG(37 + ctx.sim_id))
     @test haskey(ens_report.lanes, :weak)
     @test all(wp -> all(isfinite, getproperty(wp.errors, :weak_final)), ens_report.weak.wps)
 end
@@ -347,8 +346,7 @@ end
         parallel_type = :none,
         exclude = [:dri1, :rdi1wm],
     )
-    Random.seed!(37)
-    direct_rep = autobenchmark(prob_bm_analytic, direct_weak_prof; env = @__MODULE__, problem_name = "DirectWeakTarget")
+    direct_rep = autobenchmark(prob_bm_analytic, direct_weak_prof; env = @__MODULE__, problem_name = "DirectWeakTarget", rng_func = ctx -> StableRNG(37 + ctx.sim_id))
     direct_err = only(getproperty(only(direct_rep.weak.wps).errors, :weak_final))
 
     ens_bm = EnsembleProblem(prob_bm_analytic; output_func = (sol, i) -> (sol[end], false))
@@ -364,19 +362,16 @@ end
         parallel_type = :none,
         exclude = [:dri1, :rdi1wm],
     )
-    Random.seed!(37)
-    ens_rep = autobenchmark(ens_bm, ens_weak_prof; env = @__MODULE__, problem_name = "EnsWeakTarget")
+    ens_rep = autobenchmark(ens_bm, ens_weak_prof; env = @__MODULE__, problem_name = "EnsWeakTarget", rng_func = ctx -> StableRNG(37 + ctx.sim_id))
     ens_err = only(getproperty(only(ens_rep.weak.wps).errors, :weak_final))
 
-    Random.seed!(37)
-    ref_sol = solve(prob_bm_analytic, EM(); dt = 0.05, adaptive = false)
+    ref_sol = solve(prob_bm_analytic, EM(); dt = 0.05, adaptive = false, rng = StableRNG(38))
     formula_err = abs(ref_sol[end] - target_mean)
     @test isapprox(direct_err, formula_err; atol = 1.0e-12)
     @test isapprox(ens_err, formula_err; atol = 1.0e-12)
 
     # Non-analytic direct weak with expected_value only (no appxsol_setup / test_dt) succeeds
-    Random.seed!(37)
-    nonana_direct_rep = autobenchmark(prob_bm_nonanalytic, direct_weak_prof; env = @__MODULE__, problem_name = "NonAnalyticDirectWeak")
+    nonana_direct_rep = autobenchmark(prob_bm_nonanalytic, direct_weak_prof; env = @__MODULE__, problem_name = "NonAnalyticDirectWeak", rng_func = ctx -> StableRNG(37 + ctx.sim_id))
     nonana_direct_err = only(getproperty(only(nonana_direct_rep.weak.wps).errors, :weak_final))
     @test isapprox(nonana_direct_err, formula_err; atol = 1.0e-12)
 
@@ -435,7 +430,7 @@ end
     )
     for _ in 1:3
         peak[] = 0
-        rep_serial = autobenchmark(serial_ens, serial_prof; env = @__MODULE__, problem_name = "SerialCallback")
+        rep_serial = autobenchmark(serial_ens, serial_prof; env = @__MODULE__, problem_name = "SerialCallback", rng_func = ctx -> StableRNG(37 + ctx.sim_id))
         @test peak[] == 1
         @test only(getproperty(only(rep_serial.weak.wps).errors, :weak_final)) == 0.0
     end
@@ -458,7 +453,7 @@ end
         parallel_type = :threads,
         exclude = [:dri1, :rdi1wm],
     )
-    rep_threaded = autobenchmark(threaded_ens, threaded_prof; env = @__MODULE__, problem_name = "ThreadedCallback")
+    rep_threaded = autobenchmark(threaded_ens, threaded_prof; env = @__MODULE__, problem_name = "ThreadedCallback", rng_func = ctx -> StableRNG(37 + ctx.sim_id))
     @test only(getproperty(only(rep_threaded.weak.wps).errors, :weak_final)) == 0.0
 
     # 4. Additive noise layout filtering: matrix vs diagonal diffusion
@@ -481,7 +476,7 @@ end
         numruns = 1,
         numruns_error = 1,
     )
-    add_mat_plan = benchmark_plan(prob_add_matrix, add_mat_prof; env = @__MODULE__, problem_name = "AdditiveMatrix")
+    add_mat_plan = benchmark_plan(prob_add_matrix, add_mat_prof; env = @__MODULE__, problem_name = "AdditiveMatrix", rng = StableRNG(42))
     mat_ids = Set(add_mat_plan.lanes[1].spec_ids)
     @test :sra1 in mat_ids
     @test :sosra in mat_ids
@@ -538,9 +533,9 @@ end
     )
     fp_base = SDEProblem((u, p, t) -> -u, (u, p, t) -> 0.0, 1.0, (0.0, 0.1))
     fp_ens = EnsembleProblem(fp_base; output_func = (sol, i) -> (sol[end], false))
-    plan_fp1 = benchmark_plan(fp_ens, p_fp1; env = @__MODULE__, problem_name = "FPCheck")
-    plan_fp1_same = benchmark_plan(fp_ens, p_fp1_same; env = @__MODULE__, problem_name = "FPCheck")
-    plan_fp2 = benchmark_plan(fp_ens, p_fp2; env = @__MODULE__, problem_name = "FPCheck")
+    plan_fp1 = benchmark_plan(fp_ens, p_fp1; env = @__MODULE__, problem_name = "FPCheck", rng_func = ctx -> StableRNG(37 + ctx.sim_id))
+    plan_fp1_same = benchmark_plan(fp_ens, p_fp1_same; env = @__MODULE__, problem_name = "FPCheck", rng_func = ctx -> StableRNG(37 + ctx.sim_id))
+    plan_fp2 = benchmark_plan(fp_ens, p_fp2; env = @__MODULE__, problem_name = "FPCheck", rng_func = ctx -> StableRNG(37 + ctx.sim_id))
     @test plan_fp1.fingerprint == plan_fp1_same.fingerprint
     @test plan_fp1.fingerprint != plan_fp2.fingerprint
 
@@ -628,7 +623,7 @@ end
             trajectories = 9,
             exclude = [:dri1, :rdi1wm],
         )
-        dir_rep = autobenchmark(prob_vec, dir_prof; env = @__MODULE__, problem_name = "VecDirectWeak_$n")
+        dir_rep = autobenchmark(prob_vec, dir_prof; env = @__MODULE__, problem_name = "VecDirectWeak_$n", rng_func = ctx -> StableRNG(37 + ctx.sim_id))
         dir_wp = only(dir_rep.weak.wps)
         @test isapprox(only(getproperty(dir_wp.errors, :weak_final)), expected_vec_err; atol = 1.0e-12)
         @test dir_rep.weak.numruns == n
@@ -646,7 +641,7 @@ end
             trajectories = n,
             exclude = [:dri1, :rdi1wm],
         )
-        ens_rep = autobenchmark(ens_vec, ens_prof; env = @__MODULE__, problem_name = "VecEnsWeak_$n")
+        ens_rep = autobenchmark(ens_vec, ens_prof; env = @__MODULE__, problem_name = "VecEnsWeak_$n", rng_func = ctx -> StableRNG(37 + ctx.sim_id))
         ens_wp = only(ens_rep.weak.wps)
         @test isapprox(only(getproperty(ens_wp.errors, :weak_final)), expected_vec_err; atol = 1.0e-12)
         @test ens_rep.weak.numruns == n
@@ -671,12 +666,10 @@ end
         parallel_type = :none,
         exclude = [:dri1, :rdi1wm],
     )
-    Random.seed!(37)
-    vec_stoch_rep = autobenchmark(prob_vec_stoch, vec_stoch_prof; env = @__MODULE__, problem_name = "VecStochWeak")
+    vec_stoch_rep = autobenchmark(prob_vec_stoch, vec_stoch_prof; env = @__MODULE__, problem_name = "VecStochWeak", rng_func = ctx -> StableRNG(37 + ctx.sim_id))
     vec_stoch_err = only(getproperty(only(vec_stoch_rep.weak.wps).errors, :weak_final))
-    Random.seed!(37)
-    s1 = solve(prob_vec_stoch, EM(); dt = 0.05, adaptive = false)
-    s2 = solve(prob_vec_stoch, EM(); dt = 0.05, adaptive = false)
+    s1 = solve(prob_vec_stoch, EM(); dt = 0.05, adaptive = false, rng = StableRNG(38))
+    s2 = solve(prob_vec_stoch, EM(); dt = 0.05, adaptive = false, rng = StableRNG(39))
     manual_vec_err = sqrt(sum(abs2, ((s1.u[end] .+ s2.u[end]) ./ 2) .- [0.1, 0.0]))
     @test isapprox(vec_stoch_err, manual_vec_err; atol = 1.0e-12)
 
@@ -694,7 +687,7 @@ end
         maxiters = 1,
         exclude = [:dri1, :rdi1wm],
     )
-    fail_rep = autobenchmark(prob_det, fail_prof; env = @__MODULE__, problem_name = "FailDirectWeak")
+    fail_rep = autobenchmark(prob_det, fail_prof; env = @__MODULE__, problem_name = "FailDirectWeak", rng_func = ctx -> StableRNG(37 + ctx.sim_id))
     @test length(fail_rep.failures) == 1
     @test only(fail_rep.failures).algorithm_id === :em
     @test !isfinite(only(getproperty(only(fail_rep.weak.wps).errors, :weak_final)))
@@ -711,7 +704,7 @@ end
         maxiters = 10,
         exclude = [:dri1, :rdi1wm],
     )
-    ok_rep = autobenchmark(prob_det, ok_prof; env = @__MODULE__, problem_name = "OkDirectWeak")
+    ok_rep = autobenchmark(prob_det, ok_prof; env = @__MODULE__, problem_name = "OkDirectWeak", rng_func = ctx -> StableRNG(37 + ctx.sim_id))
     @test isempty(ok_rep.failures)
     @test only(getproperty(only(ok_rep.weak.wps).errors, :weak_final)) == 0.0
 
@@ -729,9 +722,9 @@ end
         numruns_error = 2,
         exclude = [:dri1, :rdi1wm],
     )
-    rep_mut1 = autobenchmark(prob_mut, mut_prof; env = @__MODULE__, problem_name = "MutableTarget")
+    rep_mut1 = autobenchmark(prob_mut, mut_prof; env = @__MODULE__, problem_name = "MutableTarget", rng_func = ctx -> StableRNG(37 + ctx.sim_id))
     mutable_target[1] = 0.2
-    rep_mut2 = autobenchmark(prob_mut, mut_prof; env = @__MODULE__, problem_name = "MutableTarget")
+    rep_mut2 = autobenchmark(prob_mut, mut_prof; env = @__MODULE__, problem_name = "MutableTarget", rng_func = ctx -> StableRNG(37 + ctx.sim_id))
     @test rep_mut1.fingerprint == rep_mut2.fingerprint
     @test rep_mut1.plan.profile.expected_value == [0.1]
     @test only(getproperty(only(rep_mut1.weak.wps).errors, :weak_final)) == 0.0
@@ -772,7 +765,7 @@ end
         parallel_type = :none,
         exclude = [:dri1, :rdi1wm],
     )
-    f16_rep = autobenchmark(ens_f16, f16_prof; env = @__MODULE__, problem_name = "Float16ConstWeak")
+    f16_rep = autobenchmark(ens_f16, f16_prof; env = @__MODULE__, problem_name = "Float16ConstWeak", rng_func = ctx -> StableRNG(37 + ctx.sim_id))
     @test isempty(f16_rep.failures)
     @test only(getproperty(only(f16_rep.weak.wps).errors, :weak_final)) == 0.0
 
@@ -794,7 +787,7 @@ end
         numruns_error = 2,
         exclude = [:dri1, :rdi1wm],
     )
-    plan_pmut = benchmark_plan(prob_pmut, pmut_prof; env = @__MODULE__, problem_name = "ProfileMutSnap")
+    plan_pmut = benchmark_plan(prob_pmut, pmut_prof; env = @__MODULE__, problem_name = "ProfileMutSnap", rng_func = ctx -> StableRNG(37 + ctx.sim_id))
     pmut_prof.expected_value[1] = 0.3
     rep_pmut = execute_plan(plan_pmut)
     @test rep_pmut.plan.profile.expected_value == [0.1]
@@ -806,7 +799,7 @@ end
         @test loaded.plan.profile.expected_value == [0.1]
         @test loaded.fingerprint == plan_pmut.fingerprint
     end
-    plan_pmut_after = benchmark_plan(prob_pmut, pmut_prof; env = @__MODULE__, problem_name = "ProfileMutSnap")
+    plan_pmut_after = benchmark_plan(prob_pmut, pmut_prof; env = @__MODULE__, problem_name = "ProfileMutSnap", rng_func = ctx -> StableRNG(37 + ctx.sim_id))
     @test plan_pmut_after.profile.expected_value == [0.3]
     @test plan_pmut_after.fingerprint != plan_pmut.fingerprint
 end
@@ -888,7 +881,7 @@ end
         numruns_error = 2,
         exclude = [:rkmil, :sriw1, :sosri, :sra1, :sosra],
     )
-    l2_report = autobenchmark(prob_sde_short, l2_profile; env = @__MODULE__, problem_name = "StrongL2SDE")
+    l2_report = autobenchmark(prob_sde_short, l2_profile; env = @__MODULE__, problem_name = "StrongL2SDE", rng = StableRNG(42))
     @test haskey(l2_report.lanes, :l2)
     @test all(wp -> all(isfinite, getproperty(wp.errors, :l2)), l2_report.l2.wps)
 end

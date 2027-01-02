@@ -1,5 +1,5 @@
 using StochasticDiffEqROCK, DiffEqDevTools, Test
-using Random
+using StableRNGs: StableRNG
 using SDEProblemLibrary: prob_sde_linear
 
 f_linear_iip(du, u, p, t) = @.(du = 1.01 * u)
@@ -14,13 +14,12 @@ prob_sde_linear_iip = SDEProblem(
     ), [1 / 2], (0.0, 1.0)
 )
 
-Random.seed!(100)
 dts = 1 .// 2 .^ (7:-1:3) #14->7 good plot
 
 println("SROCKC2")
 @time sim = test_convergence(
     dts, prob_sde_linear_iip, SROCKC2(), save_everystep = false, trajectories = Int(3.0e6),
-    weak_timeseries_errors = false
+    weak_timeseries_errors = false, rng_func = ctx -> StableRNG(100 + ctx.sim_id)
 )
 @show sim.𝒪est[:weak_final]
 @test abs(sim.𝒪est[:weak_final] - 2) < 0.4
@@ -32,7 +31,8 @@ prob = prob_sde_linear
 
 println("SROCKC2")
 @time sim = test_convergence(
-    dts, prob, SROCKC2(), save_everystep = false, trajectories = Int(1.0e6)
+    dts, prob, SROCKC2(), save_everystep = false, trajectories = Int(1.0e6),
+    rng_func = ctx -> StableRNG(100 + ctx.sim_id)
 )
 @show sim.𝒪est[:weak_final]
 @test abs(sim.𝒪est[:weak_final] - 2) < 0.4

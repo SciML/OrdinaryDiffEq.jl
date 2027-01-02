@@ -1,4 +1,6 @@
-using OrdinaryDiffEq, DelayDiffEq, StochasticDiffEq, ParameterizedFunctions, Test, Random
+using OrdinaryDiffEq, DelayDiffEq, StochasticDiffEq, ParameterizedFunctions, Test
+using Random: seed!
+using StableRNGs: StableRNG
 using ParameterizedFunctions.ModelingToolkit # macro hygiene
 f = @ode_def LotkaVolterra begin
     dx = 1.5x - x * y
@@ -35,27 +37,35 @@ using StochasticDiffEq
 
 dts = (1 / 2) .^ (7:-1:3)
 test_dt = 1 / 2^8
-Random.seed!(100)
-sim1 = analyticless_test_convergence(dts, prob, SRIW1(), test_dt, trajectories = 100)
+sim1 = analyticless_test_convergence(dts, prob, SRIW1(), test_dt; trajectories = 100, rng = StableRNG(100))
 @test abs(sim1.𝒪est[:final] - 1.5) < 0.4
 @show sim1.𝒪est[:final]
+
+@testset "Explicit default RNG" begin
+    function convergence_errors(prob; kwargs...)
+        return fetch(
+            @async begin
+                seed!(100)
+                analyticless_test_convergence(
+                    [0.125, 0.25], prob, SRIW1(), 0.0625;
+                    trajectories = 2, verbose = false, kwargs...
+                ).errors
+            end
+        )
+    end
+    @test convergence_errors(prob) == convergence_errors(prob; rng = nothing)
+end
 
 dts = (1 / 2) .^ (7:-1:4)
 test_dt = 1 / 2^8
 sim2 = analyticless_test_convergence(
     dts, prob, SRIW1(), test_dt, trajectories = 100,
-    use_noise_grid = false
+    use_noise_grid = false, rng = StableRNG(101)
 )
 @test abs(sim2.𝒪est[:final] - 1.5) < 0.3
 @show sim2.𝒪est[:final]
 
 # EnsembleProblem
-
-function prob_func(prob, ctx)
-    i = ctx.sim_id
-    repeat = ctx.repeat
-    return remake(prob, seed = seeds[i])
-end
 
 u₀ = [1.0, 1.0]
 function f2!(du, u, p, t)
@@ -78,19 +88,12 @@ h2(z) = z^2 # but apply it only to u[1]
 prob = SDEProblem(f2!, g2!, u₀, tspan, noise_rate_prototype = zeros(2, 2))
 
 numtraj = Int(1.0e6)
-seed = 100
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
-ensemble_prob = EnsembleProblem(
-    prob;
-    output_func = (sol, ctx) -> (h2(sol[1, end]), false),
-    prob_func
-)
+ensemble_prob = EnsembleProblem(prob; output_func = (sol, ctx) -> (h2(sol[1, end]), false))
 sim = test_convergence(
     dts, ensemble_prob, DRI1(), save_everystep = false,
     trajectories = numtraj, save_start = false, adaptive = false,
     weak_timeseries_errors = false, weak_dense_errors = false,
-    expected_value = exp(-3.0)
+    expected_value = exp(-3.0), rng_func = ctx -> StableRNG(100 + ctx.sim_id)
 )
 
 @test abs(sim.𝒪est[:weak_final] - 2.0) < 0.3
@@ -116,12 +119,13 @@ padd = [1.0, -4.0, -2.0, 10.0, -0.0, -0.0, 0.1]
 
 prob = SDDEProblem(
     hayes_modelf, hayes_modelg, [1.0], h, tspan, pmul;
-    constant_lags = (pmul[1],)
+    constant_lags = (pmul[1],),
+    noise = WienerProcess!(first(tspan), [0.0]; rng = StableRNG(100))
 );
 dts = (1 / 2) .^ (7:-1:3)
 test_dt = 1 / 2^8
 sim2 = analyticless_test_convergence(
     dts, prob, MethodOfSteps(RKMil()), test_dt, trajectories = 1000,
-    use_noise_grid = false
+    use_noise_grid = false, rng = StableRNG(100)
 )
 @test abs(sim2.𝒪est[:final] - 1.0) < 0.3

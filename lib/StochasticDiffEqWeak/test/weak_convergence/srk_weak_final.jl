@@ -7,14 +7,10 @@ import Statistics # for mean values of trajectories
 import LinearAlgebra # for the normn
 using StochasticDiffEqWeak
 using Test
-using Random
+using StableRNGs: StableRNG
 using DiffEqDevTools
 #using DiffEqGPU
-seed = 103473
-function prob_func(prob, ctx)
-    i = ctx.sim_id; repeat = ctx.repeat
-    return remake(prob, seed = seeds[i])
-end
+rng_func = ctx -> StableRNG(103473 + ctx.sim_id)
 
 """
  Test Scalar SDEs (oop)
@@ -33,32 +29,40 @@ h1(z) = z^3 - 6 * z^2 + 8 * z
 #analytical_sol(t) = E(f(X(t))) = E(h1(arsinh(X(t))) = t^3-3*t^2+2*t
 #analytical_sol(2) = 0 and analytical_sol(1)=0
 
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
+function ri1_control_variate(sol, ctx)
+    # Couple asinh(X) = t + W with RI1's three-point increments. The expectation
+    # of h1 is still zero at t = 2: these increments match the first three moments.
+    noise = sol.W
+    increment = sum(2:length(noise.t)) do i
+        dt = noise.t[i] - noise.t[i - 1]
+        dw = noise.W[i][1] - noise.W[i - 1][1]
+        # The outer sixth of the standard normal distribution maps to each nonzero atom.
+        return abs(dw) > 0.9674215661017014 * sqrt(dt) ? copysign(sqrt(3 * dt), dw) : 0.0
+    end
+    return h1(asinh(sol.u[end][1])) - h1(last(noise.t) + increment), false
+end
 
 prob = SDEProblem(f, g, u₀, tspan)
 ensemble_prob = EnsembleProblem(
     prob;
     output_func = (sol, ctx) -> (h1(asinh(sol.u[end])), false),
-    prob_func
 )
 
 sim = test_convergence(
-    dts, ensemble_prob, DRI1(),
+    dts, ensemble_prob, DRI1();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = 0.0
 )
 @test abs(sim.𝒪est[:weak_final] - 2) < 0.3
 println("DRI1:", sim.𝒪est[:weak_final])
 
-numtraj = Int(1.0e7)
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
-
 sim = test_convergence(
-    dts, ensemble_prob, RI1(),
-    save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    dts, EnsembleProblem(prob; output_func = ri1_control_variate), RI1();
+    save_everystep = false, trajectories = 200_000, save_start = false, adaptive = false,
+    save_noise = true,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = 0.0
 )
@@ -66,12 +70,11 @@ sim = test_convergence(
 println("RI1:", sim.𝒪est[:weak_final])
 
 numtraj = Int(1.0e7)
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
 
 sim = test_convergence(
-    dts, ensemble_prob, RI3(),
+    dts, ensemble_prob, RI3();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = 0.0
 )
@@ -79,12 +82,11 @@ sim = test_convergence(
 println("RI3:", sim.𝒪est[:weak_final])
 
 numtraj = Int(1.0e7)
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
 
 sim = test_convergence(
-    dts, ensemble_prob, RI5(),
+    dts, ensemble_prob, RI5();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = 0.0
 )
@@ -92,12 +94,11 @@ sim = test_convergence(
 println("RI5:", sim.𝒪est[:weak_final])
 
 numtraj = Int(1.0e7)
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
 
 sim = test_convergence(
-    dts, ensemble_prob, RI6(),
+    dts, ensemble_prob, RI6();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = 0.0
 )
@@ -105,12 +106,11 @@ sim = test_convergence(
 println("RI6:", sim.𝒪est[:weak_final])
 
 numtraj = Int(1.0e6)
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
 
 sim = test_convergence(
-    dts, ensemble_prob, RDI1WM(),
+    dts, ensemble_prob, RDI1WM();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = 0.0
 )
@@ -118,12 +118,11 @@ sim = test_convergence(
 println("RDI1WM:", sim.𝒪est[:weak_final])
 
 numtraj = Int(1.0e7)
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
 
 sim = test_convergence(
-    dts, ensemble_prob, RDI2WM(),
+    dts, ensemble_prob, RDI2WM();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = 0.0
 )
@@ -131,8 +130,9 @@ sim = test_convergence(
 println("RDI2WM:", sim.𝒪est[:weak_final])
 
 sim = test_convergence(
-    dts, ensemble_prob, RDI3WM(),
+    dts, ensemble_prob, RDI3WM();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = 0.0
 )
@@ -140,8 +140,9 @@ sim = test_convergence(
 println("RDI3WM:", sim.𝒪est[:weak_final])
 
 sim = test_convergence(
-    dts, ensemble_prob, RDI4WM(),
+    dts, ensemble_prob, RDI4WM();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = 0.0
 )
@@ -166,16 +167,14 @@ prob = SDEProblem(f1!, g1!, u₀, tspan)
 ensemble_prob = EnsembleProblem(
     prob;
     output_func = (sol, ctx) -> (h1(asinh(sol.u[end][1])), false),
-    prob_func
 )
 
 numtraj = Int(6.0e6)
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
 
 sim = test_convergence(
-    dts, ensemble_prob, DRI1(),
+    dts, ensemble_prob, DRI1();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = 0.0
 )
@@ -183,25 +182,22 @@ sim = test_convergence(
 println("DRI1:", sim.𝒪est[:weak_final])
 
 numtraj = Int(8.0e6)
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
 
 sim = test_convergence(
-    dts, ensemble_prob, DRI1NM(),
+    dts, ensemble_prob, DRI1NM();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = 0.0
 )
 @test abs(sim.𝒪est[:weak_final] - 2) < 0.3
 println("DRI1NM:", sim.𝒪est[:weak_final])
 
-numtraj = Int(9.0e6)
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
-
 sim = test_convergence(
-    dts, ensemble_prob, RI1(),
-    save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    dts, EnsembleProblem(prob; output_func = ri1_control_variate), RI1();
+    save_everystep = false, trajectories = 200_000, save_start = false, adaptive = false,
+    save_noise = true,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = 0.0
 )
@@ -209,12 +205,11 @@ sim = test_convergence(
 println("RI1:", sim.𝒪est[:weak_final])
 
 numtraj = Int(1.0e7)
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
 
 sim = test_convergence(
-    dts, ensemble_prob, RI3(),
+    dts, ensemble_prob, RI3();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = 0.0
 )
@@ -222,12 +217,11 @@ sim = test_convergence(
 println("RI3:", sim.𝒪est[:weak_final])
 
 numtraj = Int(1.0e7)
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
 
 sim = test_convergence(
-    dts, ensemble_prob, RI5(),
+    dts, ensemble_prob, RI5();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = 0.0
 )
@@ -235,12 +229,11 @@ sim = test_convergence(
 println("RI5:", sim.𝒪est[:weak_final])
 
 numtraj = Int(1.0e7)
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
 
 sim = test_convergence(
-    dts, ensemble_prob, RI6(),
+    dts, ensemble_prob, RI6();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = 0.0
 )
@@ -248,12 +241,11 @@ sim = test_convergence(
 println("RI6:", sim.𝒪est[:weak_final])
 
 numtraj = Int(1.0e6)
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
 
 sim = test_convergence(
-    dts, ensemble_prob, RDI1WM(),
+    dts, ensemble_prob, RDI1WM();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = 0.0
 )
@@ -261,12 +253,11 @@ sim = test_convergence(
 println("RDI1WM:", sim.𝒪est[:weak_final])
 
 numtraj = Int(1.0e7)
-Random.seed!(seed)
-seeds = rand(UInt, numtraj)
 
 sim = test_convergence(
-    dts, ensemble_prob, RDI2WM(),
+    dts, ensemble_prob, RDI2WM();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = 0.0
 )
@@ -274,8 +265,9 @@ sim = test_convergence(
 println("RDI2WM:", sim.𝒪est[:weak_final])
 
 sim = test_convergence(
-    dts, ensemble_prob, RDI3WM(),
+    dts, ensemble_prob, RDI3WM();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = 0.0
 )
@@ -283,8 +275,9 @@ sim = test_convergence(
 println("RDI3WM:", sim.𝒪est[:weak_final])
 
 sim = test_convergence(
-    dts, ensemble_prob, RDI4WM(),
+    dts, ensemble_prob, RDI4WM();
     save_everystep = false, trajectories = numtraj, save_start = false, adaptive = false,
+    rng_func,
     weak_timeseries_errors = false, weak_dense_errors = false,
     expected_value = 0.0
 )

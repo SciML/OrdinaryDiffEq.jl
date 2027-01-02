@@ -1,12 +1,15 @@
 using StochasticDiffEq, DiffEqBase,
     OrdinaryDiffEq, DiffEqBase.EnsembleAnalysis
+using StableRNGs: StableRNG
 using Test
 
 import SDEProblemLibrary: prob_sde_linear, prob_sde_2Dlinear
 
+rng_func(ctx) = StableRNG(ctx.sim_id)
+
 prob = prob_sde_linear
 prob2 = EnsembleProblem(prob)
-sim = solve(prob2, SRIW1(), dt = 1 // 2^(3), trajectories = 10, adaptive = false)
+sim = solve(prob2, SRIW1(); dt = 1 // 2^(3), trajectories = 10, adaptive = false, rng_func)
 
 m = timestep_mean(sim, 3)
 m2, v = timestep_meanvar(sim, 3)
@@ -37,7 +40,7 @@ covar_mat = timeseries_steps_meancov(sim)[3, 3]
 @test (get_timestep(sim, 2)...,) == (get_timepoint(sim, 1 // 2^(3))...,)
 @test (get_timestep(sim, 3)...,) == (get_timepoint(sim, 1 // 2^(2))...,)
 
-sim = solve(prob2, SRIW1(), dt = 1 // 2^(3), trajectories = 10)
+sim = solve(prob2, SRIW1(); dt = 1 // 2^(3), trajectories = 10, rng_func)
 m = timepoint_mean(sim, 0.5)
 med = timepoint_median(sim, 0.6)
 quant = timepoint_quantile(sim, 0.5, 0.6)
@@ -64,7 +67,7 @@ m6, m7, v6 = timeseries_point_meancov(sim, 0:(1 // 2^(3)):1, 0:(1 // 2^(3)):1)[5
 
 prob = prob_sde_2Dlinear
 prob2 = EnsembleProblem(prob)
-sim = solve(prob2, SRIW1(), dt = 1 // 2^(3), trajectories = 10, adaptive = false)
+sim = solve(prob2, SRIW1(); dt = 1 // 2^(3), trajectories = 10, adaptive = false, rng_func)
 
 m = timestep_mean(sim, 3)
 m2, v = timestep_meanvar(sim, 3)
@@ -95,7 +98,7 @@ covar_mat = timeseries_steps_meancov(sim)[3, 3]
 @test (get_timestep(sim, 2)...,) == (get_timepoint(sim, 1 // 2^(3))...,)
 @test (get_timestep(sim, 3)...,) == (get_timepoint(sim, 1 // 2^(2))...,)
 
-sim = solve(prob2, SRIW1(), dt = 1 // 2^(3), trajectories = 10)
+sim = solve(prob2, SRIW1(); dt = 1 // 2^(3), trajectories = 10, rng_func)
 m = timepoint_mean(sim, 0.5)
 med = timepoint_median(sim, 0.6)
 quant = timepoint_quantile(sim, 0.5, 0.6)

@@ -1,4 +1,5 @@
-using StochasticDiffEqROCK, Test, Random
+using StochasticDiffEqROCK, Test
+using StableRNGs: StableRNG
 import SciMLBase
 
 # Non-diagonal (general) noise for KomBurSROCK2, see SciML/OrdinaryDiffEq.jl#3862.
@@ -18,8 +19,7 @@ import SciMLBase
 
     # runs to completion with finite output (guards the DimensionMismatch / UndefVarError crashes)
     for prob_kb in (prob_kb_oop, prob_kb_iip)
-        Random.seed!(100)
-        sol_kb = solve(prob_kb, KomBurSROCK2(), dt = 1 / 2^6, adaptive = false)
+        sol_kb = solve(prob_kb, KomBurSROCK2(); dt = 1 / 2^6, adaptive = false, rng = StableRNG(100))
         @test SciMLBase.successful_retcode(sol_kb)
         @test all(isfinite, sol_kb.u[end])
     end
@@ -28,13 +28,13 @@ import SciMLBase
     T = tspan_kb[2]
     exact_mean = u0_kb .* exp.(a_kb .* T .+ (T / 2) .* vec(sum(b_kb .^ 2, dims = 2)))
     for prob_kb in (prob_kb_oop, prob_kb_iip)
-        Random.seed!(200)
+        rng = StableRNG(200)
         N = 20000
         m = zeros(2)
         for _ in 1:N
             m .+= solve(
                 prob_kb, KomBurSROCK2(); dt = 1 / 8, adaptive = false,
-                save_everystep = false, save_start = false
+                save_everystep = false, save_start = false, rng
             ).u[end]
         end
         m ./= N
