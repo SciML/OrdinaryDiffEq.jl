@@ -68,6 +68,8 @@ run_qa(
         # package's namespace contract.
         no_stale_explicit_imports = (;
             ignore = (
+                # Preserve these existing SciMLBase bindings without the fallback type.
+                :AbstractODEFunction, :AbstractParameterizedFunction,
                 Symbol("@add_kwonly"), Symbol("@def"),
                 :AbstractDAEProblem, :AbstractDAESolution,
                 :AbstractDDEFunction, :AbstractDDEIntegrator,
