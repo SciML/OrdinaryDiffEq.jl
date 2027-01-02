@@ -148,7 +148,12 @@ Advance the integrator by one step using algorithm `cache`, writing the proposed
 new state into `integrator.u` and the error estimate into `integrator.EEst`. This
 is the core routine each solver sublibrary implements for its cache type;
 `repeat_step` indicates the step is being retried after a rejection.
+Caches that do not use the retry flag may implement only `perform_step!(integrator, cache)`.
 """
+@inline function perform_step!(integrator, cache, repeat_step)
+    return perform_step!(integrator, cache)
+end
+
 function perform_step!(integrator, cache::DefaultCache, repeat_step = false)
     algs = integrator.alg.algs
     init_ith_default_cache(cache, algs, cache.current)
