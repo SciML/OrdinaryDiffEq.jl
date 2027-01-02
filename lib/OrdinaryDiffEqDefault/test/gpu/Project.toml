@@ -15,10 +15,10 @@ OrdinaryDiffEqDefault = {path = "../.."}
 OrdinaryDiffEqLowOrderRK = {path = "../../../OrdinaryDiffEqLowOrderRK"}
 
 [compat]
-ADTypes = "1.22.0"
-CUDA = "6"
-OrdinaryDiffEq = "7"
+ADTypes = "1.22.2"
+CUDA = "6.2.1"
+OrdinaryDiffEq = "7.1.2"
 OrdinaryDiffEqCore = "4.17.1"
-OrdinaryDiffEqDefault = "2"
-OrdinaryDiffEqLowOrderRK = "2"
+OrdinaryDiffEqDefault = "2.2.2"
+OrdinaryDiffEqLowOrderRK = "2.2"
 SciMLBase = "3.46"

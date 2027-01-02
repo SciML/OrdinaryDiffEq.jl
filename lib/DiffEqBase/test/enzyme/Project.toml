@@ -12,7 +12,7 @@ DiffEqBase = {path = "../.."}
 
 [compat]
 Enzyme = "0.13.180"
-OrdinaryDiffEqTsit5 = "2"
+OrdinaryDiffEqTsit5 = "2.1"
 SafeTestsets = "0.1, 1"
-SciMLSensitivity = "7.104"
+SciMLSensitivity = "7.113"
 SciMLTesting = "2.8"

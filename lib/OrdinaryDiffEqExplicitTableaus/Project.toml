@@ -26,12 +26,12 @@ OrdinaryDiffEqLowOrderRK = {path = "../OrdinaryDiffEqLowOrderRK"}
 
 [compat]
 SciMLTesting = "2.8"
-DiffEqBase = "7"
-DiffEqDevTools = "3, 5"
-ODEProblemLibrary = "1"
-OrdinaryDiffEq = "7"
-OrdinaryDiffEqExplicitRK = "2"
-OrdinaryDiffEqLowOrderRK = "2"
+DiffEqBase = "7.6.1"
+DiffEqDevTools = "3.1.2, 5"
+ODEProblemLibrary = "1.5.2"
+OrdinaryDiffEq = "7.1.2"
+OrdinaryDiffEqExplicitRK = "2.1"
+OrdinaryDiffEqLowOrderRK = "2.2"
 Pkg = "1"
 Random = "<0.0.1, 1"
 Test = "<0.0.1, 1"

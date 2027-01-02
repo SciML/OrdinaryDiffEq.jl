@@ -15,7 +15,7 @@ OrdinaryDiffEqRosenbrock = {path = "../../../OrdinaryDiffEqRosenbrock"}
 OrdinaryDiffEqSDIRK = {path = "../../../OrdinaryDiffEqSDIRK"}
 
 [compat]
-ADTypes = "1.16"
-ForwardDiff = "0.10, 1"
-ModelingToolkit = "10.10, 11"
-OrdinaryDiffEq = "7"
+ADTypes = "1.22.2"
+ForwardDiff = "1.4.2"
+ModelingToolkit = "11.31"
+OrdinaryDiffEq = "7.1.2"
