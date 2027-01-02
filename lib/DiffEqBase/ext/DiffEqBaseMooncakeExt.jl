@@ -143,4 +143,9 @@ end
 Mooncake.tangent_type(::Type{Union{Nothing, C}}) where {C <: DiffEqBase.CallbackCache} =
     Mooncake.NoTangent
 
+# Only a function without data is stored in the untyped field, which would otherwise count as
+# differentiable state.
+Mooncake.tangent_type(::Type{DiffEqBase.ParameterDespecializationWrapper{Any}}) =
+    Mooncake.NoTangent
+
 end
